@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { applyAiResult, planAiStep, profileFacts } from '@/lib/aiStep';
 import { DEFAULT_THRESHOLDS } from '@/lib/constants';
 import { db } from '@/lib/db';
-import { runTask, speedOptions } from '@/lib/llm';
+import { runTask, speedOptions, temperatureFor } from '@/lib/llm';
 import { APICallError } from 'ai';
 import { matchByRules } from '@/lib/matcher';
 import { parseProfileJson } from '@/lib/profile';
@@ -174,7 +174,7 @@ describe('runTask', () => {
     }
     expect(JSON.stringify(logs)).not.toContain(settings.apiKey);
     expect(logs[0]).toMatchObject({ task: 'fill_form', ok: true, promptVersion: fillFormPrompt.version });
-    expect(model.doGenerateCalls[0]!.temperature).toBe(0);
+    expect(model.doGenerateCalls[0]!.temperature).toBe(0); // gemini 'mock-model' is not Gemini 3+
   });
 
   it('retries once with the problems appended, then succeeds', async () => {
@@ -231,5 +231,15 @@ describe('speedOptions', () => {
     const res = await runTask(fillFormPrompt, { fields: [], allowedTypes: [], questions: [], facts: [] }, { settings, identity: profile.identity, model });
     expect(res.ok).toBe(true);
     expect(calls).toBe(2);
+  });
+});
+
+describe('temperatureFor', () => {
+  it('uses 0 except for Gemini 3+ models, which loop below their default', () => {
+    expect(temperatureFor({ provider: 'gemini', model: 'gemini-2.5-flash' })).toBe(0);
+    expect(temperatureFor({ provider: 'gemini', model: 'gemini-3.5-flash' })).toBeUndefined();
+    expect(temperatureFor({ provider: 'gemini', model: 'models/gemini-4-neon' })).toBeUndefined();
+    expect(temperatureFor({ provider: 'openrouter', model: 'google/gemini-3.7-flash' })).toBeUndefined();
+    expect(temperatureFor({ provider: 'openai', model: 'gpt-5-mini' })).toBe(0);
   });
 });

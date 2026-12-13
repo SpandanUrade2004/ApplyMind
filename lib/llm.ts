@@ -64,6 +64,18 @@ export function speedOptions(s: Pick<Settings, 'provider' | 'model'>): Record<st
   return undefined;
 }
 
+/**
+ * Temperature 0 everywhere (section 9.1) except Gemini 3 and newer: Google warns that a temperature below the
+ * default 1.0 can make these thinking models loop, which shows up as a request that never finishes.
+ * Our outputs are still checked by strict schemas and deterministic validators.
+ */
+export function temperatureFor(s: Pick<Settings, 'provider' | 'model'>): number | undefined {
+  const m = s.model.toLowerCase().replace(/^models\//, '').replace(/^google\//, '');
+  const gemini = s.provider === 'gemini' || (s.provider === 'openrouter' && s.model.toLowerCase().startsWith('google/'));
+  if (gemini && /^gemini-([3-9]|\d{2})/.test(m)) return undefined;
+  return 0;
+}
+
 /** A 400 caused by the speed options themselves (model rejects the thinking setting): retry without them. */
 function isThinkingRejection(err: unknown): boolean {
   return APICallError.isInstance(err) && err.statusCode === 400 && /thinking/i.test(`${err.message} ${err.responseBody ?? ''}`);
@@ -168,7 +180,7 @@ export async function runTask<I, O>(
         schema: spec.schema,
         system: spec.system,
         prompt,
-        temperature: 0,
+        ...(temperatureFor(settings) !== undefined ? { temperature: temperatureFor(settings) } : {}),
         maxRetries: 0,
         abortSignal: signal,
         ...(providerOptions ? { providerOptions } : {}),
@@ -228,7 +240,7 @@ export async function testConnection(s: Settings): Promise<TestConnectionResult>
     const res = await generateText({
       model: getModel(s),
       prompt: TEST_PROMPT,
-      temperature: 0,
+      ...(temperatureFor(s) !== undefined ? { temperature: temperatureFor(s) } : {}),
       maxRetries: 0,
       abortSignal: signal,
       ...(providerOptions ? { providerOptions } : {}),
