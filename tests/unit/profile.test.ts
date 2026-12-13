@@ -9,14 +9,22 @@ describe('profile import', () => {
     if (r.ok) expect(findProfileTodos(r.profile)).toEqual([]);
   });
 
-  it.runIf(existsSync('data/profile.local.json'))('accepts the local profile and reports its TODOs', () => {
+  // The local profile changes as the user fills it in: only check that it is valid.
+  it.runIf(existsSync('data/profile.local.json'))('accepts the local profile', () => {
     const r = parseProfileJson(readFileSync('data/profile.local.json', 'utf8'));
     expect(r.ok ? [] : r.errors).toEqual([]);
-    if (r.ok) {
-      const todos = findProfileTodos(r.profile);
-      expect(todos).toContain('identity.email');
-      expect(todos).toContain('skills (none added yet)');
-    }
+    if (r.ok) expect(Array.isArray(findProfileTodos(r.profile))).toBe(true);
+  });
+
+  it('reports TODO fields', () => {
+    const raw = JSON.parse(readFileSync('data/profile.example.json', 'utf8')) as { identity: Record<string, string>; skills: unknown[] };
+    raw.identity.email = 'TODO';
+    raw.skills = [];
+    const r = parseProfileJson(JSON.stringify(raw));
+    if (!r.ok) throw new Error(r.errors.join('\n'));
+    const todos = findProfileTodos(r.profile);
+    expect(todos).toContain('identity.email');
+    expect(todos).toContain('skills (none added yet)');
   });
 
   it('fills id and updatedAt when missing', () => {
