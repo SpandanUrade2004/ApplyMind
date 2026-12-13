@@ -1,0 +1,36 @@
+@import 'tailwindcss';
+
+@source '../components';
+@source '../entrypoints';
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --color-border: oklch(0.92 0.004 286);
+  --color-input: oklch(0.92 0.004 286);
+  --color-ring: oklch(0.55 0.15 260);
+  --color-background: oklch(1 0 0);
+  --color-foreground: oklch(0.21 0.006 286);
+  --color-muted: oklch(0.967 0.001 286);
+  --color-muted-foreground: oklch(0.55 0.016 286);
+  --color-primary: oklch(0.45 0.16 262);
+  --color-primary-foreground: oklch(0.985 0 0);
+  --color-secondary: oklch(0.967 0.001 286);
+  --color-secondary-foreground: oklch(0.21 0.006 286);
+  --color-destructive: oklch(0.577 0.245 27);
+  --color-destructive-foreground: oklch(0.985 0 0);
+  --color-warning: oklch(0.96 0.08 95);
+  --color-warning-foreground: oklch(0.42 0.1 70);
+  --color-success: oklch(0.62 0.15 150);
+  --radius-md: 0.5rem;
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+  body {
+    background: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+  }
+}

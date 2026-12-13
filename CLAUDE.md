@@ -1,0 +1,652 @@
+# CLAUDE.md — ApplyMind: AI job application extension
+
+> This file is the complete spec for this project. Claude Code: read all of it before writing code, follow it exactly,
+> and keep the **Progress** section at the bottom up to date. If something here conflicts with your own idea, this file wins.
+> If something is truly missing, pick the simplest option that respects the **Non-negotiable rules**, note it under
+> **Decisions log**, and keep going. Do not ask the user about things this file already answers.
+
+---
+
+## 1. What we are building
+
+A Chrome extension (Manifest V3) plus a full-page dashboard that:
+
+1. **Autofills job application forms** on Indian and global job portals.
+2. **Learns from every answer the user gives** (an "answer bank" with local embeddings), so the next form that asks the same thing in different words is filled automatically.
+3. **Tailors an honest, ATS-friendly resume** for each job description (JD), adding only keywords the user can back up.
+4. **Tracks every application** in a dashboard (status, notes, resume version used, fill metrics).
+
+**Owner / first user:** Spandan Urade, a 2026 B.Tech CSE (Data Science) graduate in Nagpur, India, applying for APM / product roles and GenAI / AI engineering roles. The tool is built for one user first; open-sourcing comes later.
+
+**Goal:** cut each application from roughly 30–45 minutes to under 10 minutes, measured by the fill metrics (section 12).
+
+**Timeline:** 9 weeks at 2–3 hours a day. A usable MVP by the end of week 5 (the MVP gate), public v1.0 on GitHub by the end of week 9.
+
+**Working name:** ApplyMind (rename freely; keep it in one constant `APP_NAME` in `lib/constants.ts`).
+
+---
+
+## 2. Non-negotiable rules
+
+These apply to every line of code. Never break them, even if a later instruction seems to.
+
+1. **Never auto-submit.** The extension fills and highlights; the user always clicks Submit. No bulk-apply, no auto-navigation through applications. No LinkedIn Easy Apply automation.
+2. **The logic is built in; the user's API key only executes.** All decisions (matching, scoring, which keywords are allowed, what gets saved, validation) are deterministic TypeScript. The LLM only runs small, fixed, versioned prompts from `lib/prompts/` with strict Zod output schemas. Never send the LLM an open-ended request like "fill this form" or "tailor my resume".
+3. **Identity fields never leave the browser.** Name, email, phone, address, pincode, date of birth, gender, LinkedIn/GitHub/portfolio URLs are filled locally by rules and are never included in any LLM prompt. Every prompt passes through `lib/redact.ts` first.
+4. **Minimum context per LLM call.** Send only what one task needs (e.g. one bullet + its allowed keywords), never the whole profile.
+5. **One batched LLM call per form fill.** All unknown fields, their dropdown options, and any open questions go in a single request. No per-field round trips.
+6. **Honest tailoring.** Resume rewrites may only use facts and skills already in the profile. `lib/validator.ts` rejects any rewrite that introduces a new skill, tool, number or employer. Missing skills are shown separately as "skills to learn", never added.
+7. **Company-specific open answers are never pasted raw** into another company's form. They are stored with company names removed (`draftOnly: true`) and used only as context for a new draft that the user reviews.
+8. **Local-first.** All data lives in the browser (IndexedDB via Dexie + `chrome.storage.local`). No backend server. Only LLM API calls (and a one-time embedding model download) go over the network.
+9. **Secrets.** The API key is stored only in `chrome.storage.local`, never in code, logs, the `requestLog` table, or git. `.env*`, `data/*.local.json` and `*.local.*` are in `.gitignore`.
+10. **Bundle boundaries.** `pdfjs-dist` and `@react-pdf/renderer` are imported only from the dashboard and side panel. Never import them (or React) into `content.ts` or `background.ts`.
+
+---
+
+## 3. Tech stack (use exactly these)
+
+| Layer | Package / tool | Notes |
+|---|---|---|
+| Extension framework | `wxt` (Manifest V3, Vite) | `npx wxt@latest init` with the React + TypeScript template |
+| Language | TypeScript, `strict: true` | No `any` except at DOM boundaries, with a comment |
+| UI | React 18+, Tailwind CSS, shadcn/ui | Side panel, popup, dashboard. Use `lucide-react` icons |
+| Local DB | `dexie`, `dexie-react-hooks` | Schema in `lib/db.ts` |
+| LLM calls | `ai` (Vercel AI SDK) + `@ai-sdk/google`, `@ai-sdk/openai`, `@ai-sdk/anthropic`, `@ai-sdk/groq` | Use `generateObject` with Zod schemas. OpenRouter via `@ai-sdk/openai` with `baseURL: 'https://openrouter.ai/api/v1'` |
+| Schemas | `zod` | Every LLM output and every stored record type |
+| Embeddings | `@huggingface/transformers` (Transformers.js) | Model `Xenova/all-MiniLM-L6-v2` (384-dim, normalized). Runs in an offscreen document |
+| Similarity | Plain TypeScript cosine similarity | No vector DB |
+| PDF text extraction (v2) | `pdfjs-dist` | Dashboard bundle only |
+| PDF export | `@react-pdf/renderer` | Side panel / dashboard only |
+| Charts | `recharts` | Dashboard insights |
+| Diff view | `diff` (jsdiff) | Before/after bullet diff |
+| Tests | `vitest` (unit), `@playwright/test` (e2e on saved HTML fixtures) | |
+| Lint/format | ESLint + Prettier (WXT defaults are fine) | |
+
+Do not add other runtime dependencies without writing the reason in the **Decisions log**.
+
+---
+
+## 4. Architecture
+
+```
+Job page (any frame)                         Extension
+┌────────────────────────┐   messages   ┌──────────────────────────────┐
+│ content.ts             │ ───────────▶ │ background.ts (service worker)│
+│ - field scanner        │ ◀─────────── │ - LLM router (timeouts/retry) │
+│ - edit tracker         │              │ - matcher + guard             │
+│ - filler + formatter   │              │ - Dexie access                │
+│ - JD reader            │              │ - redact before every call    │
+│ - Assist mode observer │              └──────┬──────────────┬─────────┘
+└────────────────────────┘                     │              │
+                                        offscreen doc     LLM APIs (user's key)
+Popup + side panel ◀──── messages ────▶  (Transformers.js   Gemini / OpenAI /
+Dashboard page  ◀──── Dexie (shared) ──▶  embeddings)       Claude / Groq / OpenRouter
+```
+
+- **background.ts is the hub.** Content script, popup and side panel talk only to it via typed messages (`lib/messages.ts`). It owns DB writes and is the only place that calls the LLM.
+- **Offscreen document** (`entrypoints/offscreen/`) loads the embedding model (heavy WASM; the service worker may be killed or lack APIs). Create it with `chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['WORKERS'], justification: 'Run local embedding model' })` when first needed; reuse it while it exists.
+- **Dashboard** is an unlisted WXT page (`dashboard.html`), opened with `browser.tabs.create({ url: browser.runtime.getURL('/dashboard.html') })`. It reads/writes Dexie directly.
+- **Service worker lifecycle:** every LLM call uses an `AbortController` with a 30 s timeout, at most 1 retry, then falls back (rules or ask the user). Keep calls short; never rely on in-memory state surviving between events — persist what matters to Dexie or `chrome.storage.session`.
+
+### Manifest (via `wxt.config.ts`)
+
+- `permissions`: `storage`, `unlimitedStorage`, `sidePanel`, `offscreen`, `activeTab`, `scripting`, `tabs`
+- `host_permissions`: the target job sites (section 15), plus `https://generativelanguage.googleapis.com/*`, `https://api.openai.com/*`, `https://api.anthropic.com/*`, `https://api.groq.com/*`, `https://openrouter.ai/*`, `https://huggingface.co/*`, `https://cdn-lfs.huggingface.co/*` (model download), `https://docs.google.com/forms/*`
+- Content script: `matches` = target sites, `allFrames: true`, `runAt: 'document_idle'`. On any other site, inject on demand with `browser.scripting.executeScript` (`allFrames: true`) when the user clicks Fill (`activeTab`).
+- CSP for extension pages must allow WASM: `"content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" }`.
+- Side panel: `side_panel.default_path` = `sidepanel.html`.
+
+---
+
+## 5. Repository structure
+
+```
+applymind/
+  CLAUDE.md                # this file
+  wxt.config.ts
+  entrypoints/
+    background.ts          # LLM router (timeouts, retries), matcher calls, storage access, message handlers
+    content.ts             # field scanner, edit tracker, filler, JD reader, Assist mode (all frames)
+    offscreen/             # index.html + main.ts: local embedding model (Transformers.js)
+    popup/                 # Fill button, quick status, open side panel / dashboard
+    sidepanel/             # per-field review, staged status, Revert all, JD pin, tailoring, PDF export
+    dashboard/             # tracker, answer bank editor, profile editor, resumes, insights, What was sent log, settings
+  lib/
+    constants.ts           # APP_NAME, thresholds, timeouts
+    types.ts               # shared TS types (section 6)
+    db.ts                  # Dexie schema + migrations
+    messages.ts            # typed message contracts between parts
+    llm.ts                 # provider setup (Gemini, OpenAI, Claude, Groq, OpenRouter), generateObject wrapper
+    prompts/               # versioned prompt specs, one file per LLM task (section 9)
+    schemas.ts             # Zod schemas for profile, LLM outputs, records
+    redact.ts              # identity blocklist + placeholders before every LLM call
+    embed.ts               # embedding requests to the offscreen document
+    matcher.ts             # rule matching, cosine similarity, matching guard
+    fieldTypes.ts          # field-type taxonomy + label patterns (section 7)
+    formatter.ts           # fits values to inputs and dropdown options
+    validator.ts           # honesty check with number and synonym normalization
+    filler.ts              # value setting, event dispatch, Revert all
+    scanner.ts             # DOM field discovery + label extraction
+    jd.ts                  # JD extraction from pages
+    sites/                 # one adapter per site (internshala.ts, naukri.ts, googleForms.ts, greenhouse.ts, ...)
+    metrics.ts             # fill metrics
+  components/              # shared shadcn/ui components
+  data/
+    profile.example.json   # committed template
+    profile.local.json     # the real profile — gitignored
+  tests/
+    unit/                  # vitest
+    fixtures/              # saved HTML of real application forms
+    model-cases/           # cross-model, PII-leak and Indian-unit test cases (JSON)
+    e2e/                   # playwright
+  README.md
+```
+
+---
+
+## 6. Data model (Dexie, `lib/db.ts`)
+
+Six tables. Database name `applymind`, version 1. Every record type also has a Zod schema in `lib/schemas.ts`.
+
+```ts
+// lib/types.ts
+export type Track = 'product' | 'ai_engineering' | 'data_science' | string;
+
+export interface Profile {
+  id: 'me';                          // single row
+  identity: {                        // NEVER sent to any LLM
+    fullName: string; firstName: string; lastName: string;
+    email: string; phone: string; altPhone?: string;
+    dob?: string;                    // YYYY-MM-DD
+    gender?: string;
+    address?: string; city: string; state: string; pincode?: string;
+    linkedin?: string; github?: string; portfolio?: string;
+  };
+  education: Array<{
+    level: 'class10' | 'class12' | 'ug' | 'pg' | 'diploma';
+    institution: string; board?: string; degree?: string; branch?: string;
+    startYear?: number; endYear: number;
+    score: { kind: 'cgpa' | 'percentage' | 'marks'; value: number; outOf: number };
+  }>;
+  experience: Array<{
+    id: string; company: string; title: string; mode?: 'remote' | 'onsite' | 'hybrid';
+    start: string; end?: string;     // YYYY-MM
+    bullets: Array<{ id: string; text: string; tracks: Track[] }>;
+    tracks: Track[];
+  }>;
+  projects: Array<{
+    id: string; name: string; link?: string; tech: string[];
+    bullets: Array<{ id: string; text: string; tracks: Track[] }>;
+    tracks: Track[];
+  }>;
+  skills: Array<{ name: string; aliases: string[]; group: string; tracks: Track[] }>;
+  certifications?: Array<{ name: string; issuer?: string; year?: number }>;
+  languages?: string[];
+  screeningDefaults: {
+    currentCtcLpa?: number;          // stored in LPA
+    expectedCtcLpa?: number;
+    expectedStipendMonthlyInr?: number;
+    noticePeriodDays: number;        // 0 = immediate joiner
+    immediateJoiner: boolean;
+    preferredCities: string[];
+    willingToRelocate: boolean;
+    workModes: Array<'remote' | 'hybrid' | 'onsite'>;
+    availableFrom?: string;          // YYYY-MM-DD
+    internshipDurationMonths?: number;
+    totalExperienceMonths: number;
+  };
+  summaryByTrack?: Record<Track, string>;
+  updatedAt: number;
+}
+
+export type AnswerType = 'fixed' | 'semi_fixed' | 'open';
+
+export interface Answer {
+  id: string;
+  question: string;                  // normalized label text as seen on the form
+  fieldType: FieldType;              // from the taxonomy (section 7)
+  embedding: number[];               // 384 floats, normalized
+  embeddingModel: string;            // e.g. 'Xenova/all-MiniLM-L6-v2'
+  answer: string;                    // redacted for open answers (company names → {COMPANY})
+  type: AnswerType;
+  locked: boolean;                   // AI never rewrites; always used as-is
+  draftOnly: boolean;                // default true for 'open'; never pasted raw
+  needsConfirm: boolean;             // value changes over time (notice period, location...)
+  options?: string[];                // dropdown options seen with this question
+  timesUsed: number; lastUsed: number;
+  sourceSite: string; createdAt: number; updatedAt: number;
+}
+
+export type AppStatus = 'applied' | 'assessment' | 'interview' | 'offer' | 'rejected' | 'ghosted' | 'withdrawn';
+
+export interface Application {
+  id: string; company: string; role: string; site: string; url: string;
+  jdText?: string; appliedOn: number; status: AppStatus;
+  matchScore?: number;               // 0–100
+  resumeVersionId?: string; track?: Track;
+  fieldsTotal: number; fieldsAutoFilled: number; fieldsUserEdited: number; fillDurationSec: number;
+  notes?: string; followUpOn?: number;
+}
+
+export interface ResumeVersion {
+  id: string; applicationId?: string; track: Track;
+  jdKeywords: { matched: string[]; matchedAs: Record<string, string>; missing: string[] };
+  tailored: Profile['experience'] | unknown; // structured tailored content
+  pdfBlob?: Blob; pageCount: number; createdOn: number;
+}
+
+export interface RequestLogEntry {
+  id: string; timestamp: number; provider: string; model: string;
+  task: PromptTaskId; promptVersion: string;
+  promptText: string;                // AFTER redaction — exactly what was sent
+  responseText: string; durationMs: number; ok: boolean; error?: string;
+}
+```
+
+Dexie schema:
+
+```ts
+db.version(1).stores({
+  profile: 'id',
+  answers: 'id, fieldType, type, sourceSite, lastUsed',
+  applications: 'id, company, role, site, status, appliedOn',
+  resumeVersions: 'id, applicationId, track, createdOn',
+  requestLog: 'id, timestamp, task',
+  pinnedJd: 'id',                    // single row 'current': { text, url, company, role, pinnedAt }
+});
+```
+
+**Settings** live in `chrome.storage.local` under `settings`:
+
+```ts
+interface Settings {
+  provider: 'gemini' | 'openai' | 'anthropic' | 'groq' | 'openrouter';
+  model: string;                     // user-entered model id
+  apiKey: string;                    // never logged
+  autoFillThreshold: number;         // default 0.85 (section 8)
+  suggestThreshold: number;          // default 0.70
+  llmConfidenceThreshold: number;    // default 0.80
+  enabledSites: string[]; disabledFields: Record<string, string[]>; // site → field selectors
+  assistMode: boolean;               // default true
+  zdrOnly: boolean;                  // OpenRouter: send provider.data_collection='deny'
+}
+```
+
+Provide JSON export/import of all tables (except the API key) from the dashboard.
+
+---
+
+## 7. Field-type taxonomy (`lib/fieldTypes.ts`)
+
+Every form field is classified into exactly one type. Identity types are filled from `profile.identity` by rules and are **never** sent to the LLM — not even their labels need classifying by LLM if regex matches.
+
+**Identity (local only):** `full_name`, `first_name`, `last_name`, `email`, `phone`, `alt_phone`, `dob`, `gender`, `address`, `city`, `state`, `pincode`, `current_location`, `linkedin`, `github`, `portfolio`, `resume_upload`, `cover_letter_upload`
+
+**Education:** `degree`, `branch`, `college`, `graduation_year`, `ug_cgpa`, `ug_percentage`, `class10_score`, `class10_board`, `class10_year`, `class12_score`, `class12_board`, `class12_year`
+
+**Screening (India-first):** `current_ctc`, `expected_ctc`, `expected_stipend`, `notice_period`, `immediate_joiner`, `preferred_cities`, `willing_to_relocate`, `relocate_to_city`, `work_mode`, `available_from`, `internship_duration`, `total_experience`, `current_company`, `current_title`
+
+**Other structured:** `skills`, `languages`, `how_heard`, `consent_checkbox` (never auto-ticked; always highlighted), `yes_no_generic`
+
+**Open (LLM draft, user reviews):** `why_company`, `why_role`, `about_yourself`, `project_description`, `other_open`
+
+**Fallback:** `unknown` (highlight for the user)
+
+Each type has: `labelPatterns: RegExp[]` (English + common Indian portal wording, e.g. `/expected\s*(ctc|salary|package)/i`, `/notice\s*period/i`, `/(10th|ssc|class\s*x\b)/i`, `/(12th|hsc|class\s*xii)/i`, `/\blpa\b/i`), `answerType: AnswerType`, `identity: boolean`, and a `fromProfile(profile, field) => string | undefined` resolver.
+
+---
+
+## 8. Autofill pipeline
+
+### 8.1 Scan (`lib/scanner.ts`, in content script, every frame)
+
+For each visible, enabled `input` (not hidden/submit/button), `select`, `textarea`, radio group, checkbox, and ARIA combobox/listbox (`role="combobox"`, `role="listbox"`), collect:
+
+```ts
+interface ScannedField {
+  fieldId: string;            // stable id: frame path + CSS path; store in data-applymind-id
+  kind: 'text' | 'email' | 'tel' | 'number' | 'date' | 'textarea' | 'select' | 'radio' | 'checkbox' | 'combobox' | 'file';
+  label: string;              // <label for>, wrapping label, aria-label, aria-labelledby, placeholder, nearest preceding text, Google Forms question title
+  helperText?: string;
+  options?: string[];         // select/radio/combobox options (visible text)
+  required: boolean;
+  currentValue: string;
+  maxLength?: number; inputMode?: string; pattern?: string;
+}
+```
+
+Shadow DOM: walk open shadow roots. Site adapters (`lib/sites/*`) may override label extraction and option discovery for custom widgets.
+
+### 8.2 Match (in background, `lib/matcher.ts`) — order matters
+
+1. **Rules:** run `labelPatterns`. If an identity or education/screening type matches with a profile value, fill from profile. Done.
+2. **Answer bank:** embed the label (offscreen, section 10), cosine-compare with `answers` of compatible `fieldType` (or all if unknown).
+   - `≥ autoFillThreshold (0.85)` and passes the **guard** and `type !== 'open'` → fill.
+   - `0.70–0.85` → fill as a highlighted suggestion (yellow).
+   - Open answers (`draftOnly`) are never filled from the bank; they become context for an LLM draft.
+3. **Matching guard (deterministic, must pass for any bank match):** reject the match if the two questions differ in any of:
+   - opposing qualifiers: current/present vs expected/desired; start vs end; min vs max; from vs to; previous vs current; first vs last;
+   - education level tokens: 10th/SSC/class X vs 12th/HSC/class XII vs graduation/UG vs PG;
+   - different numbers or years in the label;
+   - different city/place names (keep a list of ~100 Indian cities + "abroad", "remote");
+   - different company names.
+   Rejected matches go to step 4 (or are highlighted).
+4. **LLM (one batched call per form):** everything still unresolved goes to the `classify_fields` task (section 9) — labels, helper text, options only. Open questions go to `draft_open_answers` in the **same request** (combine into one `generateObject` call with a union schema `{ fields: [...], drafts: [...] }`). LLM result with `confidence ≥ 0.80` → fill; below → highlight.
+5. Anything left → highlight red as "needs you".
+
+### 8.3 Format (`lib/formatter.ts`)
+
+Before filling, fit each value to its control:
+- number inputs: strip text ("Immediate" → `0` for notice-period days; "4.5 LPA" → `4.5` or `450000` depending on helper text/label: if label/helper says "in lakhs"/"LPA" use lakhs; if "per annum"/"₹"/"INR" with large maxLength use rupees; monthly stipend → monthly ₹).
+- CGPA vs percentage: convert only when the form asks for the other unit and the formula is stated or standard (`percentage ≈ CGPA × 9.5` for many Indian universities) — mark these as highlighted suggestions, never silent.
+- dates: format to the input type (`YYYY-MM-DD` for `type=date`, else match placeholder like `DD/MM/YYYY`).
+- select/radio/combobox: exact match → case-insensitive → normalized (strip punctuation, "3-6 months" ranges contain value) → if still ambiguous, use the option the LLM picked in the batched call → else highlight.
+- Yes/No: map booleans; never tick consent checkboxes.
+
+### 8.4 Fill (`lib/filler.ts`)
+
+- Save every field's pre-fill value first (for **Revert all**).
+- React/Angular-safe set: use the native setter, then dispatch events:
+  ```ts
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype
+              : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  el.dispatchEvent(new Event('blur', { bubbles: true }));
+  ```
+- Radio/checkbox: `click()` only if the state differs.
+- Custom comboboxes: open → type → pick option via adapter.
+- File inputs: never fill automatically; highlight and tell the user which resume version to upload.
+- Visual state: green outline = filled from profile/bank, yellow = suggestion/low confidence, red = needs you. Tooltip shows source ("profile", "answer bank 0.91", "AI 0.84").
+- Respect `disabledFields` and per-site disable toggle.
+
+### 8.5 Edit tracking and learning
+
+- From the moment Fill runs (or the user starts typing), track every field's latest value in memory on `input`/`change` events. Do **not** rely on reading values at submit time — SPAs unmount forms and redirect.
+- Flush the snapshot to background on: form `submit`, click on a submit-like button, `pagehide`/`beforeunload`, or the side panel's **Save answers** button.
+- On flush: for each non-identity field whose question is not already in the bank (by guard-passing similarity ≥ 0.92), create an `Answer`. If the user edited an auto-filled value, update that answer (unless `locked`). Open answers: remove the company name (replace with `{COMPANY}`) and set `draftOnly: true`.
+- Log/update the `Application` (company, role, URL, JD, metrics).
+
+### 8.6 Assist mode (multi-step forms)
+
+A `MutationObserver` on `document.body` (debounced 400 ms) detects newly mounted fields (Naukri recruiter questionnaires that reveal one question at a time, multi-section Google Forms). Show a small floating "Fill" chip next to new fields; clicking it runs the pipeline for just those fields (still batched per click). Respect `settings.assistMode`.
+
+### 8.7 Side panel UX
+
+- Staged status line: "Loading local embeddings → 8 fields matched locally → Classifying 4 fields… → Done". Disable the Fill button while running (no double calls).
+- Per-field list: label, value, source, confidence, accept / edit / clear.
+- Buttons: **Fill**, **Revert all**, **Save answers**, **Disable on this site**, **Pin JD**, **Tailor resume**.
+- Duplicate warning banner if `applications` has the same company + role (case-insensitive) within 60 days.
+
+---
+
+## 9. LLM layer
+
+### 9.1 Providers (`lib/llm.ts`)
+
+```ts
+import { createGoogleGenerativeAI } from '@ai-sdk/google';
+import { createOpenAI } from '@ai-sdk/openai';
+import { createAnthropic } from '@ai-sdk/anthropic';
+import { createGroq } from '@ai-sdk/groq';
+
+function getModel(s: Settings) {
+  switch (s.provider) {
+    case 'gemini': return createGoogleGenerativeAI({ apiKey: s.apiKey })(s.model);
+    case 'openai': return createOpenAI({ apiKey: s.apiKey })(s.model);
+    case 'anthropic': return createAnthropic({ apiKey: s.apiKey,
+      headers: { 'anthropic-dangerous-direct-browser-access': 'true' } })(s.model);
+    case 'groq': return createGroq({ apiKey: s.apiKey })(s.model);
+    case 'openrouter': return createOpenAI({ apiKey: s.apiKey, baseURL: 'https://openrouter.ai/api/v1' })(s.model);
+  }
+}
+```
+
+- Model id is user-entered in Settings (no hard-coded model names; show a hint to use a fast/cheap model). Add a **Test connection** button that runs a tiny prompt.
+- Wrapper `runTask(taskId, input)`: redact → build prompt from `lib/prompts/<task>.ts` → `generateObject({ model, schema, system, prompt, temperature: 0, abortSignal })` with 30 s timeout → on schema failure retry once with the validation error appended → else return a typed failure so callers fall back.
+- Every call writes a `requestLog` entry with the **redacted** prompt text and response (never the API key).
+- If provider is OpenRouter and `zdrOnly`, send `provider: { data_collection: 'deny' }` in the request body (via `providerOptions`/extra body).
+
+### 9.2 Prompt library (`lib/prompts/`)
+
+Each file exports `{ id, version, system, buildPrompt(input), schema }`. Prompts must contain: role, numbered rules, 2–3 short examples, the exact output format, and "If unsure, return low confidence; never invent facts." Temperature 0.
+
+| Task id | Input (after redaction) | Output schema (Zod) |
+|---|---|---|
+| `classify_fields` | `[{fieldId, label, helperText, kind, options?}]`, list of allowed field types (non-identity only) | `{ fields: [{ fieldId, fieldType, option?: string (must be one of options), confidence: 0–1 }] }` |
+| `draft_open_answers` | per question: `{fieldId, label, maxLength?}`, JD summary, relevant profile facts (non-identity), up to 3 matched past answers (redacted), `{COMPANY}` / `{ROLE}` | `{ drafts: [{ fieldId, text, usedFacts: string[], confidence }] }` — text ≤ maxLength, uses only given facts |
+| `extract_jd` | JD text (strip emails/phones/URLs) | `{ company?, role?, mustHave: string[], niceToHave: string[], keywords: string[], seniority?, location? }` |
+| `rewrite_bullet` | one bullet text, allowed keywords (matched only), facts for that bullet, `maxChars` = original length × 1.1 | `{ text, usedKeywords: string[] }` |
+| `parse_resume` (v2) | redacted resume text | partial `Profile` without `identity` |
+
+Cross-model consistency: the same prompts must pass the `tests/model-cases/` suite on at least 2 providers before release.
+
+### 9.3 Redaction (`lib/redact.ts`)
+
+- Remove every identity field value from any text (exact and case-insensitive match of name parts, email, phone digits with/without +91/spaces/dashes, URLs, pincode, DOB in common formats).
+- Regex sweep for emails, Indian phone numbers (`(\+91[\s-]?)?[6-9]\d{9}` plus spaced variants), URLs, 6-digit pincodes.
+- Replace the user's name with `{NAME}`, company names in stored open answers with `{COMPANY}`; swap back locally after the response.
+- Exported `assertNoPII(text)` used in tests and (in dev builds) before every call — throws if anything slips through.
+- v2 PDF parsing: extracted resume text goes through redaction before `parse_resume`; identity header fields are parsed locally with regex.
+
+---
+
+## 10. Embeddings (`entrypoints/offscreen/`, `lib/embed.ts`)
+
+```ts
+import { pipeline } from '@huggingface/transformers';
+const extractor = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+const out = await extractor(texts, { pooling: 'mean', normalize: true }); // 384-d
+```
+
+- Normalize label text before embedding: lowercase, strip `*`, "(required)", punctuation, extra spaces.
+- `embed.ts` in background: ensure offscreen doc exists → `runtime.sendMessage({ type: 'embed', texts })` → `number[][]`. Batch all labels of a form in one message.
+- Store `embeddingModel` with each answer. On model change, a dashboard button "Re-embed answer bank" recomputes all.
+- Cosine = dot product (vectors are normalized).
+- First load downloads the model (~25 MB) from Hugging Face and caches it; show "Loading local embeddings (first time only)".
+
+---
+
+## 11. Resume tailoring (v2)
+
+1. **JD source:** read JD from the page (`lib/jd.ts`: site adapter selector, else largest text block containing "responsibilities|requirements|qualifications"), or the **pinned JD** (pin on the job-board tab, carry to the form tab, e.g. a Google Form), or pasted text.
+2. **Pick a track** in the side panel (Product / AI Engineering / Data Science). Only profile items tagged with that track (or untagged) are considered.
+3. **Extract** JD keywords via `extract_jd`.
+4. **Match deterministically** against profile skills + aliases + synonym map (`lib/validator.ts` → `SYNONYMS`, e.g. `JS↔JavaScript`, `ML↔Machine Learning`, `GenAI↔Generative AI`, `LLM↔Large Language Model`, `PM↔Product Management`). Each keyword is `matched`, `matchedAs` (synonym), or `missing`.
+5. **Match score** = weighted: mustHave matched ×2 + niceToHave matched ×1, divided by max possible, ×100.
+6. **Rewrite** only bullets relevant to matched keywords, one `rewrite_bullet` call each (these may be batched into one call with an array schema), each within `maxChars`.
+7. **Validate** every rewrite (`lib/validator.ts`):
+   - extract skills/tools (against a known-terms list + profile skills) → any term not in profile (after synonym normalization) → reject;
+   - extract numbers (normalize `1,000`=`1000`=`1k`, `10 lakh`=`1000000`, `%`) → any number not in the original bullet/profile → reject;
+   - company names not in profile → reject;
+   - over `maxChars` → reject.
+   Rejected → keep the original bullet and show why.
+8. **Review:** before/after diff per bullet (jsdiff), match score, missing-skills list ("skills to learn"). User accepts or edits each bullet.
+9. **Export** one-column ATS PDF (`@react-pdf/renderer`): standard section headings (Summary, Skills, Experience, Projects, Education, Certifications), standard fonts (Helvetica), no tables/columns/images/icons, text-selectable. Show the page count before export; warn if > 1 page.
+10. Save a `ResumeVersion` linked to the application.
+
+---
+
+## 12. Fill metrics (`lib/metrics.ts`)
+
+Per application: `fieldsTotal`, `fieldsAutoFilled` (filled and not changed by the user), `fieldsUserEdited`, `fillDurationSec` (from first Fill click to flush). Shown in the dashboard. **MVP gate** = 10 real applications with median `fillDurationSec` < 600 and auto-fill rate reported.
+
+---
+
+## 13. Dashboard (`entrypoints/dashboard/`)
+
+Left nav with pages:
+
+1. **Tracker** — table + kanban toggle of `applications`; inline status change; notes; follow-up date; filters by status/site/track; link to the resume version used; metrics columns.
+2. **Answer bank** — searchable list: question, answer, type, times used, last used; edit, delete, **merge** (pick duplicates → keep one, union of question variants), **lock**, toggle `needsConfirm`, toggle `draftOnly`; "Re-embed all".
+3. **Profile** — form editor for `Profile` incl. screening defaults and track tags; import from `data/profile.local.json`; (v2) import from PDF.
+4. **Resumes** — list of versions with JD, track, score, page count; re-download; compare two versions side by side.
+5. **Insights** (optional for v1.0) — applications per week, response rate by site and track, median fill time, most frequent missing skills (recharts).
+6. **What was sent** — `requestLog` list: time, provider, model, task, expandable redacted prompt + response.
+7. **Settings** — provider, model, API key (masked, show/hide), thresholds, Assist mode, enabled sites, ZDR toggle, Test connection, Export/Import JSON, Clear all data. Show privacy notes: Gemini free tier may use prompts to improve Google products and may be human-reviewed — a paid tier is recommended for real use; with OpenRouter enable ZDR. Recommend setting a spending limit on the API key.
+
+---
+
+## 14. Privacy summary (also put this in README)
+
+| Data | Sent to the LLM? | Handling |
+|---|---|---|
+| Name, email, phone, address, DOB, gender, links | Never | Filled locally by rules |
+| Profile facts (skills, projects, experience) | Only what one task needs | One bullet + allowed keywords, never the whole profile |
+| Past answers | Only matches for an open question | `redact.ts` removes phones/emails/URLs; name → `{NAME}`, company → `{COMPANY}` |
+| JD and field labels | Yes | Public text from the job page |
+| API key | Only to its own provider as the auth header | `chrome.storage.local`; not encrypted against malware on the computer |
+
+Honest claim: "minimal and transparent", not "anonymous" — resume details can still identify the user.
+
+---
+
+## 15. Target sites
+
+Build adapters in this order. **Fill in the first two before week 2** (ask the user once at the start of week 2 if still blank; default: Internshala + Google Forms):
+
+- SITE_1: `__________` (default `internshala.com`)
+- SITE_2: `__________` (default `docs.google.com/forms`)
+- Then: `naukri.com` (needs Assist mode), `foundit.in`, `boards.greenhouse.io` / `job-boards.greenhouse.io`, `jobs.lever.co`, Workday (`*.myworkdayjobs.com`, shadow DOM + multi-step — last).
+
+For each site, save 2–3 real application pages as HTML into `tests/fixtures/<site>/` (user does this via Save Page As) and write e2e tests that load them.
+
+---
+
+## 16. Testing
+
+- **Unit (vitest):** matcher guard cases (Current vs Expected CTC, 10th vs 12th, Pune vs Bengaluru relocation, start vs end date — all must be rejected; true paraphrases must pass), formatter (LPA/₹/monthly, CGPA/percentage, dates, dropdown ranges), redact (`assertNoPII` on adversarial strings: phone with spaces, +91, emails inside sentences, portfolio URLs inside old answers), validator (1k vs 1,000, JS vs JavaScript allowed; new tool/number rejected).
+- **Model cases (`tests/model-cases/*.json`):** 30–50 cases with expected outputs for `classify_fields`, `extract_jd`, `rewrite_bullet`, including Indian unit cases (LPA vs monthly ₹, CGPA vs percentage) and PII-leak stress tests. Script `pnpm test:models --provider gemini` runs them against a real key (from env var `TEST_API_KEY`, never committed) and prints pass rate. Release requires ≥ 90% on 2 providers.
+- **E2E (playwright):** load extension + fixture page, run Fill, assert filled values and highlights; assert nothing was submitted.
+- Run `pnpm typecheck && pnpm test` before every commit.
+
+---
+
+## 17. Seed profile (save as `data/profile.local.json`, gitignored)
+
+Create `data/profile.example.json` (fake data, committed) and `data/profile.local.json` from the values below. Fields marked `TODO` must be filled by the user — leave them as `"TODO"` and show a warning in the dashboard Profile page until filled.
+
+- Name: Spandan Urade · Location: Nagpur, Maharashtra · DOB: in `data/profile.local.json` only
+- Email / phone / address / pincode / gender: TODO
+- LinkedIn: `https://linkedin.com/in/spandan-urade` · GitHub: `https://github.com/SpandanUrade2004`
+- UG: B.Tech, Computer Science & Engineering (Data Science), Tulsiramji Gaikwad Patil College of Engineering and Technology, Nagpur, 2022–2026, CGPA in `data/profile.local.json` only
+- Class XII: Sanskar Junior College, Maharashtra State Board, 2022, marks in `data/profile.local.json` only
+- Class X: Sanskar Vidya Sagar, CBSE, 2020, marks in `data/profile.local.json` only
+- Experience:
+  - Data Science Intern, WeIntern, remote, 2026-01 to 2026-07 — bullets TODO (tracks: data_science, ai_engineering)
+  - AI Developer Intern, Blue Planet Infosolutions, remote, 2026-01 (about 1 month) — bullets TODO (tracks: ai_engineering)
+- Projects: EventFlow (bullets/tech TODO), Smart Attendance System (facial recognition; bullets/tech TODO), ApplyMind (this project; add once the MVP works)
+- Skills: TODO (with aliases and track tags)
+- Screening defaults: fresher (`totalExperienceMonths` from internships only if a form asks for internship experience, else 0 full-time), `immediateJoiner: true`, `noticePeriodDays: 0`, current CTC: not applicable (fresher), expected CTC / stipend: TODO, preferred cities: TODO, relocation: TODO, work modes: TODO
+- Tracks in use: `product`, `ai_engineering`, `data_science`
+
+---
+
+## 18. Build plan (9 weeks) with acceptance criteria
+
+Work one week at a time. At the end of each week: all tests green, commit, update **Progress**.
+
+**Week 1 — Foundation**
+- WXT + React + TS + Tailwind + shadcn scaffold; entrypoints for background, content, popup, sidepanel, dashboard, offscreen.
+- `lib/db.ts` with all six tables; `lib/schemas.ts`; `lib/types.ts`; Settings page with provider/model/API key + Test connection.
+- Profile JSON import into Dexie; Profile page (read/edit).
+- `lib/fieldTypes.ts` full taxonomy; prompt specs for `classify_fields` and `draft_open_answers` (files exist with schemas, examples).
+- ✅ Done when: extension loads unpacked in Chrome, dashboard opens, profile imported and editable, Test connection succeeds with a Gemini key.
+
+**Week 2 — Basic autofill**
+- `scanner.ts`, `filler.ts` (native setter + events), `formatter.ts`, rule matching from profile, **Revert all**, adapters for SITE_1 and SITE_2, fixtures + e2e.
+- ✅ Done when: on both sites, identity, education and screening fields fill correctly from rules, Revert all restores everything, nothing is submitted.
+
+**Week 3 — LLM mapping and capture**
+- `llm.ts`, `runTask`, `redact.ts` + `assertNoPII`, `requestLog` writes; single batched `classify_fields` + `draft_open_answers` call; edit tracker + snapshot flush; answer creation; side panel review with staged status.
+- ✅ Done when: unknown fields are classified in one call, low-confidence ones are highlighted, a new question answered once is stored, and no identity value appears in any logged prompt.
+
+**Week 4 — Answer bank brain**
+- Offscreen doc + Transformers.js embeddings; cosine search; **matching guard**; draft-only open answers with company removal; thresholds; Assist mode (if Naukri is a first site; else v2).
+- ✅ Done when: guard unit tests pass, a paraphrased question on a second site is auto-filled from the bank, a "Why join X?" answer is never pasted into another company's form.
+
+**Week 5 — Metrics and MVP gate**
+- `metrics.ts`; Application logging; cross-model + adversarial test run on 2 providers; fix what fails; use the extension on 10 real applications.
+- ✅ MVP gate: 10 applications done with the tool, median fill time < 10 min, model-case pass rate ≥ 90% on 2 providers.
+
+**Week 6 — Dashboard**
+- Tracker (table + kanban), Answer bank editor (edit, merge, lock, needsConfirm, draftOnly, re-embed), JSON export/import, What was sent page, duplicate warning.
+
+**Week 7 — JD and matching**
+- `jd.ts` + site JD selectors, JD pinning, track selection, `extract_jd`, deterministic keyword matching with synonyms, match score, missing skills; PDF resume parsing into profile (`pdfjs-dist`, redacted `parse_resume`).
+
+**Week 8 — Tailoring and export**
+- `rewrite_bullet` with length budget, `validator.ts`, diff review UI, ATS PDF export with page count, ResumeVersion saving.
+
+**Week 9 — Ship**
+- 2 more site adapters, Playwright tests on saved forms, README (features, privacy table, setup, demo GIF), v1.0 GitHub release, LinkedIn post draft. Insights charts only if time allows (optional for v1.0).
+
+**Later (optional, not in v1):** cover letter drafts, Gmail read-only status sync, Supabase cloud sync, local model mode (Ollama) so nothing leaves the machine, fine-tuning a small model on reviewed test cases (enable only if it beats prompt-only on the model-case suite).
+
+---
+
+## 19. Risks to keep in mind while coding
+
+| Risk | Handling |
+|---|---|
+| Complex forms (Workday shadow DOM, iframes, custom dropdowns) | Site adapters, all frames, fixtures; Workday last |
+| React forms ignore `.value =` | Native setter + events (8.4) |
+| Wrong matches on short labels | Matching guard (8.2) |
+| Company answers leaking | `draftOnly` + `{COMPANY}` redaction |
+| Lost answers on submit | Edit tracking + flush on many triggers (8.5) |
+| Service worker killed mid-call | 30 s timeout, 1 retry, offscreen for heavy work |
+| Embedding mismatch across models | One local model, `embeddingModel` stored, re-embed |
+| Fabricated resume content | Validator (11.7), user approves every bullet |
+| Validator false positives | Number + synonym normalization |
+| API key leak | `chrome.storage.local` only, never logged, `.gitignore` |
+| Free-tier rate limits | One batched call per form; cache; clear error message |
+| Site rules / bans | Never auto-submit or bulk-apply |
+| Scope creep | Finish each week's ✅ before starting the next; Later stays later |
+
+---
+
+## 20. Coding conventions
+
+- Small pure functions in `lib/`, unit-tested; UI components thin.
+- All cross-context messages typed in `lib/messages.ts` (discriminated union on `type`).
+- No `console.log` of profile data, prompts or keys in production builds; use a `debug()` helper gated by a dev flag.
+- Errors shown to the user in plain words ("Your API key was rejected by Gemini — check it in Settings").
+- Commit messages: `feat:`, `fix:`, `test:`, `docs:`, `chore:`.
+- Use `pnpm`.
+
+---
+
+## 21. Decisions log
+
+Record any decision not covered above (date — decision — reason).
+
+- 2026-12-13 — Spec created from the planning doc.
+- 2026-12-13 — Versions from the WXT template / latest: WXT 0.21, React 19, Tailwind v4 (`@tailwindcss/vite`), AI SDK v7 (`generateObject` still exported), Zod 4, Dexie 4.
+- 2026-12-13 — shadcn/ui components are hand-written in `components/ui/` (no shadcn CLI). Added shadcn's own helper deps: `class-variance-authority`, `clsx`, `tailwind-merge`.
+- 2026-12-13 — Dev dependency `fake-indexeddb` added so Dexie can be unit-tested in Node.
+- 2026-12-13 — Extra lib files: `settings.ts` (chrome.storage.local), `profile.ts` (import + TODO detection), `utils.ts` (`cn`, `newId`), `debug.ts`. `ScannedField` and `FieldKind` live in `types.ts`.
+- 2026-12-13 — `screeningDefaults.willingToRelocate` is optional so it can stay unset (TODO) until the user decides. Rules never fill an unset value or a "TODO" string.
+- 2026-12-13 — `'test_connection'` added to `PromptTaskId` so Test connection calls show in "What was sent".
+- 2026-12-13 — Profile import is a file picker on the Profile page (an extension cannot read `data/profile.local.json` from disk).
+- 2026-12-13 — Profile page edits identity, education, screening and skills as forms; experience, projects, certifications, languages and summaries are edited as JSON until the week 6 dashboard work.
+- 2026-12-13 — Settings Export/Import JSON and Clear all data move to week 6 together with the JSON export task. OpenRouter ZDR request option is wired in week 3 with `runTask`.
+- 2026-12-13 — Side panel opens from the popup button (needs a user gesture), not via a background message.
+
+---
+
+## 22. Progress
+
+Claude Code: tick items as they are completed and note anything left over.
+
+- [ ] Week 1 — Foundation — code done 2026-12-13 (typecheck clean, 87 unit tests pass, `pnpm build` OK). Waiting on the manual check: load `.output/chrome-mv3` unpacked in Chrome, import `data/profile.local.json`, and run Test connection with a Gemini key.
+  - Done: WXT scaffold, all six entrypoints, Dexie schema (6 tables), Zod schemas, typed messages, Settings page + Test connection, "What was sent" page, Profile import/edit with TODO warning, full field-type taxonomy with rules + profile resolvers, `classify_fields` and `draft_open_answers` prompt specs.
+  - Left over: Settings Export/Import/Clear (week 6); form editors for experience/projects (week 6).
+- [ ] Week 2 — Basic autofill (SITE_1, SITE_2)
+- [ ] Week 3 — LLM mapping and capture
+- [ ] Week 4 — Answer bank brain
+- [ ] Week 5 — Metrics and MVP gate
+- [ ] Week 6 — Dashboard
+- [ ] Week 7 — JD and matching
+- [ ] Week 8 — Tailoring and export
+- [ ] Week 9 — Ship

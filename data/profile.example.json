@@ -1,0 +1,99 @@
+{
+  "id": "me",
+  "identity": {
+    "fullName": "Asha Example",
+    "firstName": "Asha",
+    "lastName": "Example",
+    "email": "asha@example.com",
+    "phone": "9000000000",
+    "dob": "2003-01-15",
+    "gender": "Female",
+    "address": "12 Example Road",
+    "city": "Pune",
+    "state": "Maharashtra",
+    "pincode": "411001",
+    "linkedin": "https://linkedin.com/in/asha-example",
+    "github": "https://github.com/asha-example"
+  },
+  "education": [
+    {
+      "level": "ug",
+      "institution": "Example Institute of Technology, Pune",
+      "degree": "B.Tech",
+      "branch": "Computer Engineering",
+      "startYear": 2021,
+      "endYear": 2025,
+      "score": { "kind": "cgpa", "value": 8.1, "outOf": 10 }
+    },
+    {
+      "level": "class12",
+      "institution": "Example Junior College",
+      "board": "Maharashtra State Board",
+      "endYear": 2021,
+      "score": { "kind": "percentage", "value": 82.5, "outOf": 100 }
+    },
+    {
+      "level": "class10",
+      "institution": "Example High School",
+      "board": "CBSE",
+      "endYear": 2019,
+      "score": { "kind": "marks", "value": 450, "outOf": 500 }
+    }
+  ],
+  "experience": [
+    {
+      "id": "exp-1",
+      "company": "Example Analytics",
+      "title": "Machine Learning Intern",
+      "mode": "remote",
+      "start": "2024-06",
+      "end": "2024-12",
+      "bullets": [
+        {
+          "id": "exp-1-b1",
+          "text": "Built a churn prediction model in Python and scikit-learn that reached 0.86 AUC on 50k customer records",
+          "tracks": ["data_science", "ai_engineering"]
+        }
+      ],
+      "tracks": ["data_science", "ai_engineering"]
+    }
+  ],
+  "projects": [
+    {
+      "id": "proj-1",
+      "name": "Doc Q&A Bot",
+      "link": "https://github.com/asha-example/doc-qa",
+      "tech": ["Python", "LangChain", "FAISS"],
+      "bullets": [
+        {
+          "id": "proj-1-b1",
+          "text": "Built a retrieval-augmented Q&A bot over 200 PDF manuals using LangChain and FAISS",
+          "tracks": ["ai_engineering"]
+        }
+      ],
+      "tracks": ["ai_engineering"]
+    }
+  ],
+  "skills": [
+    { "name": "Python", "aliases": ["py"], "group": "Languages", "tracks": ["data_science", "ai_engineering"] },
+    { "name": "Machine Learning", "aliases": ["ML"], "group": "AI", "tracks": ["data_science", "ai_engineering"] },
+    { "name": "SQL", "aliases": [], "group": "Data", "tracks": ["data_science", "product"] }
+  ],
+  "certifications": [{ "name": "Example ML Certificate", "issuer": "Example Academy", "year": 2024 }],
+  "languages": ["English", "Hindi", "Marathi"],
+  "screeningDefaults": {
+    "expectedCtcLpa": 6,
+    "expectedStipendMonthlyInr": 20000,
+    "noticePeriodDays": 0,
+    "immediateJoiner": true,
+    "preferredCities": ["Pune", "Bengaluru"],
+    "willingToRelocate": true,
+    "workModes": ["remote", "hybrid"],
+    "internshipDurationMonths": 6,
+    "totalExperienceMonths": 0
+  },
+  "summaryByTrack": {
+    "ai_engineering": "Engineer who builds LLM and ML features end to end in Python."
+  },
+  "updatedAt": 0
+}

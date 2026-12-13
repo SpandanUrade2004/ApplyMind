@@ -1,0 +1,97 @@
+// Task: draft answers to open questions from given (non-identity) facts only (section 9.2).
+// The user always reviews drafts; company-specific past answers arrive with {COMPANY} placeholders.
+import { z } from 'zod';
+import { UNSURE_RULE, type PromptSpec } from './types';
+
+export interface OpenQuestionInput {
+  fieldId: string;
+  label: string;
+  maxLength?: number;
+  /** Up to 3 matched past answers, already redacted. */
+  pastAnswers?: Array<{ question: string; answer: string }>;
+}
+
+export interface DraftOpenAnswersInput {
+  questions: OpenQuestionInput[];
+  /** Short JD summary (public text from the job page). */
+  jdSummary?: string;
+  /** Relevant profile facts, non-identity, one per line. Drafts may use only these. */
+  facts: string[];
+}
+
+export const draftSchema = z.object({
+  fieldId: z.string(),
+  text: z.string(),
+  usedFacts: z.array(z.string()).describe('Facts copied exactly from the given list that the text relies on'),
+  confidence: z.number().min(0).max(1),
+});
+
+export const draftOpenAnswersOutputSchema = z.object({
+  drafts: z.array(draftSchema),
+});
+
+export type DraftOpenAnswersOutput = z.infer<typeof draftOpenAnswersOutputSchema>;
+
+const system = `You draft short answers to open questions on job application forms. A person reviews every draft before using it.
+
+Rules:
+1. Use only the numbered facts and the job summary given in the request. Never add a skill, tool, number, employer, title or achievement that is not in the facts.
+2. Write {COMPANY} wherever the company name belongs and {ROLE} wherever the role name belongs. Never write a real company name.
+3. Past answers are style and content hints only. Do not copy them word for word, and never carry over details about another company.
+4. Keep each text within its maxLength in characters when one is given; otherwise aim for 60–120 words. Plain first person, no headings, no bullet points, no greetings or sign-offs.
+5. usedFacts lists the facts you relied on, copied exactly from the fact list.
+6. confidence is between 0 and 1: high when the facts answer the question well, low when they barely relate.
+7. Return one draft for every fieldId in the request, in the same order. If the facts cannot support an answer, return text "" with confidence 0.
+8. ${UNSURE_RULE}
+
+Examples:
+- Question "Why do you want to join us?" with facts ["Built a facial-recognition attendance system in Python"] and a JD about computer vision →
+  {"fieldId":"q1","text":"I want to join {COMPANY} because the {ROLE} work on computer vision matches what I enjoy building. I built a facial-recognition attendance system in Python and would like to keep growing on real products in this area.","usedFacts":["Built a facial-recognition attendance system in Python"],"confidence":0.8}
+- Question "Describe your experience leading a 50-person team" with no related facts →
+  {"fieldId":"q2","text":"","usedFacts":[],"confidence":0}
+
+Output format: a JSON object {"drafts":[{"fieldId":string,"text":string,"usedFacts":string[],"confidence":number}]}.`;
+
+export const draftOpenAnswersPrompt: PromptSpec<DraftOpenAnswersInput, DraftOpenAnswersOutput> = {
+  id: 'draft_open_answers',
+  version: '1.0.0',
+  system,
+  buildPrompt: ({ questions, jdSummary, facts }) =>
+    [
+      `Job summary: ${jdSummary?.trim() || '(none given)'}`,
+      '',
+      'Facts:',
+      ...(facts.length ? facts.map((f, i) => `${i + 1}. ${f}`) : ['(none)']),
+      '',
+      'Questions:',
+      JSON.stringify(
+        questions.map((q) => ({
+          fieldId: q.fieldId,
+          label: q.label,
+          ...(q.maxLength ? { maxLength: q.maxLength } : {}),
+          ...(q.pastAnswers?.length ? { pastAnswers: q.pastAnswers.slice(0, 3) } : {}),
+        })),
+      ),
+    ].join('\n'),
+  schema: draftOpenAnswersOutputSchema,
+  validate: (input, output) => {
+    const problems: string[] = [];
+    const byId = new Map(input.questions.map((q) => [q.fieldId, q]));
+    const facts = new Set(input.facts);
+    for (const d of output.drafts) {
+      const q = byId.get(d.fieldId);
+      if (!q) {
+        problems.push(`fieldId "${d.fieldId}" was not in the request`);
+        continue;
+      }
+      if (q.maxLength && d.text.length > q.maxLength) {
+        problems.push(`text for ${d.fieldId} is ${d.text.length} characters; the limit is ${q.maxLength}`);
+      }
+      const unknownFacts = d.usedFacts.filter((f) => !facts.has(f));
+      if (unknownFacts.length) problems.push(`usedFacts for ${d.fieldId} must be copied exactly from the fact list`);
+    }
+    const missing = input.questions.filter((q) => !output.drafts.some((d) => d.fieldId === q.fieldId));
+    if (missing.length) problems.push(`missing fieldIds: ${missing.map((q) => q.fieldId).join(', ')}`);
+    return problems;
+  },
+};

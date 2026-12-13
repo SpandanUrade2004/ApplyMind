@@ -1,0 +1,177 @@
+// Settings (section 13.7). Week 1: provider, model, key, thresholds, toggles, Test connection, privacy notes.
+// Export/Import JSON and Clear all data arrive with the week 6 dashboard work.
+import { useEffect, useState } from 'react';
+import { Eye, EyeOff, Loader2, PlugZap, Save } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Field, Input, Select } from '@/components/ui/form';
+import { PROVIDER_LABELS, PROVIDER_MODEL_HINTS, type ProviderId } from '@/lib/constants';
+import { sendMessage, type TestConnectionResult } from '@/lib/messages';
+import { getSettings, saveSettings } from '@/lib/settings';
+import type { Settings } from '@/lib/types';
+
+export function SettingsPage() {
+  const [s, setS] = useState<Settings | null>(null);
+  const [showKey, setShowKey] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [test, setTest] = useState<TestConnectionResult | null>(null);
+
+  useEffect(() => {
+    void getSettings().then(setS);
+  }, []);
+
+  if (!s) return null;
+
+  const update = <K extends keyof Settings>(key: K, value: Settings[K]) => {
+    setS({ ...s, [key]: value });
+    setSaved(false);
+    setTest(null);
+  };
+
+  async function save(): Promise<boolean> {
+    try {
+      setS(await saveSettings({ ...s!, model: s!.model.trim(), apiKey: s!.apiKey.trim() }));
+      setSaved(true);
+      setSaveError(null);
+      return true;
+    } catch (e) {
+      setSaveError(`Could not save: ${(e as Error).message}`);
+      return false;
+    }
+  }
+
+  async function runTest() {
+    setTesting(true);
+    setTest(null);
+    try {
+      if (await save()) setTest(await sendMessage('testConnection'));
+    } catch (e) {
+      setTest({ ok: false, error: `The extension background did not answer: ${(e as Error).message}` });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  const threshold = (key: 'autoFillThreshold' | 'suggestThreshold' | 'llmConfidenceThreshold', label: string, hint: string) => (
+    <Field label={label} hint={hint}>
+      <Input
+        type="number"
+        min={0}
+        max={1}
+        step={0.01}
+        value={s[key]}
+        onChange={(e) => update(key, Number(e.target.value))}
+      />
+    </Field>
+  );
+
+  return (
+    <div className="flex flex-col gap-6">
+      <h1 className="text-2xl font-semibold">Settings</h1>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>AI provider</CardTitle>
+          <CardDescription>
+            Your key runs small fixed prompts only. Identity details (name, email, phone, address, links) are never sent.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-4 sm:grid-cols-2">
+          <Field label="Provider">
+            <Select value={s.provider} onChange={(e) => update('provider', e.target.value as ProviderId)}>
+              {(Object.keys(PROVIDER_LABELS) as ProviderId[]).map((p) => (
+                <option key={p} value={p}>
+                  {PROVIDER_LABELS[p]}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Model id" hint={`Use a fast, cheap model — ${PROVIDER_MODEL_HINTS[s.provider]}.`}>
+            <Input value={s.model} onChange={(e) => update('model', e.target.value)} placeholder="model id" />
+          </Field>
+          <Field
+            label="API key"
+            className="sm:col-span-2"
+            hint="Stored only in this browser (chrome.storage.local). Set a spending limit on the key at your provider."
+          >
+            <div className="flex gap-2">
+              <Input
+                type={showKey ? 'text' : 'password'}
+                value={s.apiKey}
+                onChange={(e) => update('apiKey', e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="paste your key"
+              />
+              <Button variant="outline" size="icon" onClick={() => setShowKey(!showKey)} aria-label={showKey ? 'Hide key' : 'Show key'}>
+                {showKey ? <EyeOff /> : <Eye />}
+              </Button>
+            </div>
+          </Field>
+          {s.provider === 'openrouter' ? (
+            <label className="flex items-center gap-2 text-sm sm:col-span-2">
+              <input type="checkbox" checked={s.zdrOnly} onChange={(e) => update('zdrOnly', e.target.checked)} />
+              Only use OpenRouter providers that do not store or train on prompts (zero data retention)
+            </label>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Matching</CardTitle>
+          <CardDescription>Similarity and confidence cut-offs (0–1).</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-4 sm:grid-cols-3">
+          {threshold('autoFillThreshold', 'Auto-fill from answer bank', 'At or above: filled (green).')}
+          {threshold('suggestThreshold', 'Suggest from answer bank', 'Between this and auto-fill: suggestion (yellow).')}
+          {threshold('llmConfidenceThreshold', 'AI confidence', 'Below: highlighted for you to check.')}
+          <label className="flex items-center gap-2 text-sm sm:col-span-3">
+            <input type="checkbox" checked={s.assistMode} onChange={(e) => update('assistMode', e.target.checked)} />
+            Assist mode: offer a Fill chip when new questions appear on multi-step forms
+          </label>
+        </CardContent>
+      </Card>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Button onClick={() => void save()}>
+          <Save /> Save
+        </Button>
+        <Button variant="outline" onClick={() => void runTest()} disabled={testing}>
+          {testing ? <Loader2 className="animate-spin" /> : <PlugZap />} Test connection
+        </Button>
+        {saved && !test ? <span className="text-sm text-muted-foreground">Saved.</span> : null}
+      </div>
+      {saveError ? <Alert variant="error">{saveError}</Alert> : null}
+      {test ? (
+        test.ok ? (
+          <Alert variant="success">
+            Connected. The model replied “{test.reply}” in {(test.durationMs / 1000).toFixed(1)} s.
+          </Alert>
+        ) : (
+          <Alert variant="error">{test.error}</Alert>
+        )
+      ) : null}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Privacy notes</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-2 text-sm text-muted-foreground">
+          <p>
+            Gemini free tier: Google may use prompts to improve its products and humans may review them. Use a paid tier
+            for real applications.
+          </p>
+          <p>OpenRouter: turn on zero data retention above.</p>
+          <p>Every request is listed under “What was sent”, exactly as sent (after redaction).</p>
+          <p>
+            The key is stored unencrypted in this browser profile. It is safe from websites but not from malware on this
+            computer.
+          </p>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

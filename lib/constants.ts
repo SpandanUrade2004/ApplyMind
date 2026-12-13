@@ -1,0 +1,71 @@
+// Single source for app-wide names, thresholds, timeouts and site lists.
+
+export const APP_NAME = 'ApplyMind';
+
+export const DB_NAME = 'applymind';
+
+export const DEFAULT_THRESHOLDS = {
+  autoFill: 0.85,
+  suggest: 0.7,
+  llmConfidence: 0.8,
+  /** similarity at which a newly captured question counts as already in the bank (section 8.5) */
+  bankDuplicate: 0.92,
+} as const;
+
+export const LLM_TIMEOUT_MS = 30_000;
+export const LLM_MAX_RETRIES = 1;
+
+export const EMBEDDING_MODEL = 'Xenova/all-MiniLM-L6-v2';
+export const EMBEDDING_DIM = 384;
+
+export const ASSIST_DEBOUNCE_MS = 400;
+export const DUPLICATE_APPLICATION_WINDOW_DAYS = 60;
+
+/** Job sites where the content script is injected automatically (section 15). */
+export const TARGET_SITE_MATCHES = [
+  'https://internshala.com/*',
+  'https://*.internshala.com/*',
+  'https://docs.google.com/forms/*',
+  'https://www.naukri.com/*',
+  'https://*.naukri.com/*',
+  'https://www.foundit.in/*',
+  'https://*.foundit.in/*',
+  'https://boards.greenhouse.io/*',
+  'https://job-boards.greenhouse.io/*',
+  'https://jobs.lever.co/*',
+  'https://*.myworkdayjobs.com/*',
+] as const;
+
+/** LLM provider + model download hosts. */
+export const API_HOST_PERMISSIONS = [
+  'https://generativelanguage.googleapis.com/*',
+  'https://api.openai.com/*',
+  'https://api.anthropic.com/*',
+  'https://api.groq.com/*',
+  'https://openrouter.ai/*',
+  'https://huggingface.co/*',
+  'https://cdn-lfs.huggingface.co/*',
+] as const;
+
+export const PROVIDER_LABELS = {
+  gemini: 'Google Gemini',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic Claude',
+  groq: 'Groq',
+  openrouter: 'OpenRouter',
+} as const;
+
+export type ProviderId = keyof typeof PROVIDER_LABELS;
+
+export const PROVIDER_MODEL_HINTS: Record<ProviderId, string> = {
+  gemini: 'e.g. a fast "flash" model id from Google AI Studio',
+  openai: 'e.g. a small "mini" model id',
+  anthropic: 'e.g. a fast "haiku" model id',
+  groq: 'e.g. an instant Llama model id',
+  openrouter: 'e.g. vendor/model-name as listed on openrouter.ai',
+};
+
+export const TRACKS = ['product', 'ai_engineering', 'data_science'] as const;
+
+/** Placeholder the user must replace in their profile (section 17). */
+export const TODO_MARKER = 'TODO';
