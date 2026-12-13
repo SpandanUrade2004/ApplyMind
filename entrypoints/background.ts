@@ -2,20 +2,118 @@
 // Never import React, pdfjs-dist or @react-pdf/renderer here (rule 10).
 import { browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
+import { getProfile } from '@/lib/db';
 import { debug } from '@/lib/debug';
 import { testConnection } from '@/lib/llm';
-import { isMessage, type Message, type MessageType, type ResponseOf } from '@/lib/messages';
+import { countDecisions, matchByRules } from '@/lib/matcher';
+import {
+  fillStateKey,
+  isMessage,
+  type FillReportItem,
+  type FrameFillResult,
+  type Message,
+  type MessageType,
+  type ResponseOf,
+  type TabFillState,
+} from '@/lib/messages';
 import { getSettings } from '@/lib/settings';
+import { siteKey } from '@/lib/sites';
 
 type Handler<K extends MessageType> = (msg: Extract<Message, { type: K }>) => Promise<ResponseOf<K>>;
 
-/** Messages handled here. Messages for the offscreen document (e.g. `embed`) are left alone. */
+const UNREACHABLE =
+  'ApplyMind cannot reach this page. Click the ApplyMind toolbar icon while on the page, then Fill.';
+
+async function resolveTab(tabId?: number) {
+  if (tabId !== undefined) return browser.tabs.get(tabId);
+  const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+  return tab;
+}
+
+function isRestrictedUrl(url: string | undefined): boolean {
+  return !url || !/^https?:/.test(url) || /^https:\/\/chromewebstore\.google\.com/.test(url);
+}
+
+/** Injects the content script into frames that do not have it yet (non-target sites, after activeTab). */
+async function ensureContent(tabId: number): Promise<void> {
+  const probes = await browser.scripting.executeScript({
+    target: { tabId, allFrames: true },
+    func: () => Boolean(window.__applymind),
+  });
+  const missing = probes.filter((p) => !p.result).map((p) => p.frameId);
+  if (missing.length) {
+    await browser.scripting.executeScript({ target: { tabId, frameIds: missing }, files: ['/content-scripts/content.js'] });
+  }
+}
+
+async function isSiteDisabled(url: string): Promise<boolean> {
+  const s = await getSettings();
+  return (s.disabledFields[siteKey(url)] ?? []).includes('*');
+}
+
 const handlers: { [K in MessageType]?: Handler<K> } = {
   ping: async () => ({ ok: true, from: 'background' }),
+
   testConnection: async () => testConnection(await getSettings()),
+
   openDashboard: async () => {
     await browser.tabs.create({ url: browser.runtime.getURL('/dashboard.html') });
     return { ok: true };
+  },
+
+  matchFields: async ({ fields, url }) => {
+    const profile = await getProfile();
+    if (!profile) return { ok: false, error: 'Import your profile in the dashboard first (Profile page).' };
+    const settings = await getSettings();
+    const disabledFieldIds = new Set(settings.disabledFields[siteKey(url)] ?? []);
+    return { ok: true, decisions: matchByRules(fields, profile, { disabledFieldIds }) };
+  },
+
+  fillTab: async ({ tabId }) => {
+    const tab = await resolveTab(tabId);
+    if (!tab?.id || isRestrictedUrl(tab.url)) return { ok: false, error: 'Open a job application page first.' };
+    if (await isSiteDisabled(tab.url!)) return { ok: false, error: 'ApplyMind is turned off on this site (side panel → Enable on this site).' };
+    if (!(await getProfile())) return { ok: false, error: 'Import your profile in the dashboard first (Profile page).' };
+
+    const startedAt = Date.now();
+    let results: Array<{ result?: unknown }>;
+    try {
+      await ensureContent(tab.id);
+      results = await browser.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        func: () =>
+          window.__applymind?.fill() ?? Promise.resolve({ ok: false as const, error: 'ApplyMind did not load in this frame' }),
+      });
+    } catch (e) {
+      debug('fillTab executeScript failed', e);
+      return { ok: false, error: UNREACHABLE };
+    }
+
+    const frames = results.map((r) => r.result as FrameFillResult | undefined).filter((r): r is FrameFillResult => !!r);
+    const items: FillReportItem[] = frames.flatMap((f) => (f.ok ? f.items : []));
+    const firstError = frames.find((f): f is { ok: false; error: string } => !f.ok)?.error;
+    if (!items.length && firstError) return { ok: false, error: firstError };
+
+    const state: TabFillState = { url: tab.url!, startedAt, finishedAt: Date.now(), items, counts: countDecisions(items) };
+    await browser.storage.session.set({ [fillStateKey(tab.id)]: state });
+    return { ok: true, counts: state.counts };
+  },
+
+  revertTab: async ({ tabId }) => {
+    const tab = await resolveTab(tabId);
+    if (!tab?.id || isRestrictedUrl(tab.url)) return { ok: false, error: 'Open a job application page first.' };
+    try {
+      const results = await browser.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        func: () => window.__applymind?.revert() ?? Promise.resolve(0),
+      });
+      const reverted = results.reduce((n, r) => n + (typeof r.result === 'number' ? r.result : 0), 0);
+      await browser.storage.session.remove(fillStateKey(tab.id));
+      return { ok: true, reverted };
+    } catch (e) {
+      debug('revertTab failed', e);
+      return { ok: false, error: UNREACHABLE };
+    }
   },
 };
 
@@ -34,4 +132,10 @@ export default defineBackground(() => {
       });
     return true; // keep the channel open for the async response
   });
+
+  // Fill state belongs to one page load.
+  browser.tabs.onUpdated.addListener((tabId, info) => {
+    if (info.status === 'loading') void browser.storage.session.remove(fillStateKey(tabId));
+  });
+  browser.tabs.onRemoved.addListener((tabId) => void browser.storage.session.remove(fillStateKey(tabId)));
 });

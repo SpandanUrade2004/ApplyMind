@@ -1,0 +1,138 @@
+<!doctype html>
+<!--
+  SYNTHETIC fixture: hand-written to copy the structure Google Forms uses (role=listitem questions with a
+  role=heading title, aria-labelledby inputs, role=radiogroup/radio, role=checkbox, role=listbox/option,
+  a "Clear selection" button). Not a saved real page. Real saved pages go in *.local.html (gitignored).
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Internship Application Form (synthetic)</title>
+    <style>
+      [role='option'] { display: block; }
+      .popup { display: none; }
+      .open .popup { display: block; }
+      [role='listitem'] { margin: 12px 0; padding: 8px; }
+    </style>
+  </head>
+  <body>
+    <form id="mG61Hd" action="https://example.invalid/formResponse" method="post">
+      <div role="list">
+        <div role="listitem" id="q-name">
+          <div><div role="heading" aria-level="3" id="h-name">Full Name<span aria-label="Required question"> *</span></div></div>
+          <input type="text" class="whsOnd" aria-labelledby="h-name" required />
+        </div>
+
+        <div role="listitem" id="q-email">
+          <div><div role="heading" aria-level="3" id="h-email">Email Address<span aria-label="Required question"> *</span></div></div>
+          <input type="email" aria-labelledby="h-email" />
+        </div>
+
+        <div role="listitem" id="q-phone">
+          <div><div role="heading" aria-level="3" id="h-phone">Mobile Number</div></div>
+          <div>10 digits, without +91</div>
+          <input type="text" aria-labelledby="h-phone" />
+        </div>
+
+        <div role="listitem" id="q-dob">
+          <div><div role="heading" aria-level="3" id="h-dob">Date of Birth</div></div>
+          <input type="date" aria-labelledby="h-dob" />
+        </div>
+
+        <div role="listitem" id="q-college">
+          <div><div role="heading" aria-level="3" id="h-college">College Name</div></div>
+          <input type="text" aria-labelledby="h-college" />
+        </div>
+
+        <div role="listitem" id="q-cgpa">
+          <div><div role="heading" aria-level="3" id="h-cgpa">Current CGPA</div></div>
+          <input type="text" aria-labelledby="h-cgpa" />
+        </div>
+
+        <div role="listitem" id="q-gradyear">
+          <div><div role="heading" aria-level="3" id="h-gradyear">Year of Graduation</div></div>
+          <div role="radiogroup" aria-labelledby="h-gradyear">
+            <div role="radio" aria-checked="false" data-value="2024" aria-label="2024"></div>
+            <div role="radio" aria-checked="false" data-value="2025" aria-label="2025"></div>
+            <div role="radio" aria-checked="false" data-value="2026" aria-label="2026"></div>
+          </div>
+          <div role="button" class="clear" hidden>Clear selection</div>
+        </div>
+
+        <div role="listitem" id="q-notice">
+          <div><div role="heading" aria-level="3" id="h-notice">Notice Period</div></div>
+          <div role="listbox" aria-labelledby="h-notice" class="dropdown">
+            <div role="option" data-value="" aria-selected="true">Choose</div>
+            <div class="popup">
+              <div role="option" data-value="Immediate" aria-selected="false">Immediate</div>
+              <div role="option" data-value="15-30 days" aria-selected="false">15-30 days</div>
+              <div role="option" data-value="More than 30 days" aria-selected="false">More than 30 days</div>
+            </div>
+          </div>
+        </div>
+
+        <div role="listitem" id="q-modes">
+          <div><div role="heading" aria-level="3" id="h-modes">Preferred work mode</div></div>
+          <div role="list">
+            <div role="checkbox" aria-checked="false" aria-label="Remote"></div>
+            <div role="checkbox" aria-checked="false" aria-label="Hybrid"></div>
+            <div role="checkbox" aria-checked="false" aria-label="Onsite"></div>
+          </div>
+        </div>
+
+        <div role="listitem" id="q-why">
+          <div><div role="heading" aria-level="3" id="h-why">Why do you want to join us?</div></div>
+          <textarea aria-labelledby="h-why"></textarea>
+        </div>
+
+        <div role="listitem" id="q-consent">
+          <div><div role="heading" aria-level="3" id="h-consent">Declaration</div></div>
+          <div role="checkbox" aria-checked="false" aria-label="I agree that the information above is correct"></div>
+        </div>
+      </div>
+      <div role="button" id="submit-btn" tabindex="0">Submit</div>
+    </form>
+
+    <script>
+      // Minimal widget behaviour so e2e tests can drive the ARIA controls like the real form.
+      window.__submitted = false;
+      document.getElementById('mG61Hd').addEventListener('submit', (e) => {
+        e.preventDefault();
+        window.__submitted = true;
+      });
+      document.getElementById('submit-btn').addEventListener('click', () => (window.__submitted = true));
+
+      document.querySelectorAll('[role="radiogroup"]').forEach((group) => {
+        const clear = group.parentElement.querySelector('.clear');
+        group.querySelectorAll('[role="radio"]').forEach((r) =>
+          r.addEventListener('click', () => {
+            group.querySelectorAll('[role="radio"]').forEach((x) => x.setAttribute('aria-checked', String(x === r)));
+            if (clear) clear.hidden = false;
+          }),
+        );
+        if (clear)
+          clear.addEventListener('click', () => {
+            group.querySelectorAll('[role="radio"]').forEach((x) => x.setAttribute('aria-checked', 'false'));
+            clear.hidden = true;
+          });
+      });
+
+      document.querySelectorAll('[role="checkbox"]').forEach((c) =>
+        c.addEventListener('click', () => c.setAttribute('aria-checked', String(c.getAttribute('aria-checked') !== 'true'))),
+      );
+
+      document.querySelectorAll('[role="listbox"]').forEach((lb) => {
+        lb.addEventListener('click', (e) => {
+          const opt = e.target.closest('[role="option"]');
+          if (opt && lb.classList.contains('open')) {
+            lb.querySelectorAll('[role="option"]').forEach((o) => o.setAttribute('aria-selected', String(o === opt)));
+            lb.classList.remove('open');
+            e.stopPropagation();
+            return;
+          }
+          lb.classList.add('open');
+        });
+      });
+    </script>
+  </body>
+</html>

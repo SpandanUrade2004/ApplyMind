@@ -1,0 +1,280 @@
+// Value setting, event dispatch, highlights and Revert all (section 8.4). Runs in the content script.
+// Never submits anything: no form.submit(), no clicks on buttons other than the field widgets themselves.
+import type { FillStatus } from './matcher';
+import { currentValueOf, type FieldHandle } from './scanner';
+
+export const STATUS_COLORS: Record<FillStatus, string> = {
+  filled: '#16a34a',
+  suggested: '#eab308',
+  needs_you: '#dc2626',
+  skipped: '',
+};
+
+const STATUS_ATTR = 'data-applymind-status';
+
+type Restore = () => Promise<void> | void;
+
+interface Prior {
+  restoreValue?: Restore;
+  style: { outline: string; outlineOffset: string; title: string | null };
+  container: HTMLElement;
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function protoFor(el: HTMLElement): object {
+  if (el instanceof HTMLTextAreaElement) return HTMLTextAreaElement.prototype;
+  if (el instanceof HTMLSelectElement) return HTMLSelectElement.prototype;
+  return HTMLInputElement.prototype;
+}
+
+function fire(el: HTMLElement, ...types: string[]) {
+  for (const t of types) el.dispatchEvent(new Event(t, { bubbles: true }));
+}
+
+/** React/Angular-safe value set: native setter, then input/change/blur. */
+export function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string): void {
+  const setter = Object.getOwnPropertyDescriptor(protoFor(el), 'value')?.set;
+  if (setter) setter.call(el, value);
+  else el.value = value;
+  fire(el, 'input', 'change', 'blur');
+}
+
+function setNativeChecked(el: HTMLInputElement, checked: boolean): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set;
+  if (setter) setter.call(el, checked);
+  else el.checked = checked;
+  fire(el, 'input', 'change');
+}
+
+/** Click with the pointer/mouse events custom widgets listen for. */
+export function realClick(el: HTMLElement): void {
+  const opts = { bubbles: true, cancelable: true };
+  const PE = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+  el.dispatchEvent(new PE('pointerdown', opts));
+  el.dispatchEvent(new MouseEvent('mousedown', opts));
+  el.dispatchEvent(new PE('pointerup', opts));
+  el.dispatchEvent(new MouseEvent('mouseup', opts));
+  el.click();
+}
+
+function setEditableText(el: HTMLElement, text: string): void {
+  el.focus();
+  const doc = el.ownerDocument;
+  const sel = doc.getSelection();
+  let inserted = false;
+  if (sel && typeof doc.execCommand === 'function') {
+    const range = doc.createRange();
+    range.selectNodeContents(el);
+    sel.removeAllRanges();
+    sel.addRange(range);
+    try {
+      inserted = doc.execCommand('insertText', false, text);
+    } catch {
+      inserted = false;
+    }
+  }
+  if (!inserted || (el.textContent ?? '').trim() !== text.trim()) {
+    el.textContent = text;
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+  }
+  fire(el, 'change', 'blur');
+}
+
+function isAriaOn(el: HTMLElement): boolean {
+  return el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true';
+}
+
+/** Google Forms puts a "Clear selection" button in the question when a choice is picked. */
+function clearAriaRadio(h: FieldHandle): void {
+  const q = h.el.closest('[role="listitem"]') ?? h.container.parentElement;
+  const btn = Array.from(q?.querySelectorAll<HTMLElement>('[role="button"], button') ?? []).find((b) =>
+    /clear\s*selection/i.test(b.textContent ?? ''),
+  );
+  if (btn) realClick(btn);
+  else h.choices?.forEach((c) => c.el.setAttribute('aria-checked', 'false'));
+}
+
+async function pickAriaOption(h: FieldHandle, text: string): Promise<boolean> {
+  realClick(h.el); // open the dropdown
+  await wait(150);
+  const opt =
+    h.choices?.find((c) => c.text === text)?.el ??
+    Array.from(h.el.ownerDocument.querySelectorAll<HTMLElement>('[role="option"]')).find(
+      (o) => (o.getAttribute('data-value') ?? o.textContent ?? '').trim() === text && o.offsetParent !== null,
+    );
+  if (!opt) return false;
+  realClick(opt);
+  await wait(150);
+  return true;
+}
+
+export class Filler {
+  private priors = new Map<string, Prior>();
+
+  get filledCount(): number {
+    return this.priors.size;
+  }
+
+  private remember(h: FieldHandle, restoreValue?: Restore): void {
+    const existing = this.priors.get(h.fieldId);
+    if (existing) {
+      if (restoreValue && !existing.restoreValue) existing.restoreValue = restoreValue;
+      return;
+    }
+    this.priors.set(h.fieldId, {
+      restoreValue,
+      container: h.container,
+      style: { outline: h.container.style.outline, outlineOffset: h.container.style.outlineOffset, title: h.container.getAttribute('title') },
+    });
+  }
+
+  /** Captures how to put the field back exactly as it was, before any change. */
+  private snapshot(h: FieldHandle): Restore {
+    const el = h.el;
+    if (h.kind === 'radio' && !h.aria) {
+      const states = (h.choices ?? []).map((c) => [c.el as HTMLInputElement, (c.el as HTMLInputElement).checked] as const);
+      return () => {
+        const wasChecked = states.find(([, on]) => on)?.[0];
+        if (wasChecked) {
+          if (!wasChecked.checked) wasChecked.click();
+        } else {
+          states.forEach(([r]) => r.checked && setNativeChecked(r, false));
+        }
+      };
+    }
+    if (h.kind === 'radio' && h.aria) {
+      const was = h.choices?.find((c) => isAriaOn(c.el));
+      return () => {
+        if (was) {
+          if (!isAriaOn(was.el)) realClick(was.el);
+        } else if (h.choices?.some((c) => isAriaOn(c.el))) {
+          clearAriaRadio(h);
+        }
+      };
+    }
+    if (h.kind === 'checkbox') {
+      const boxes = h.multi ? (h.choices ?? []).map((c) => c.el) : [el];
+      const states = boxes.map((b) => [b, h.aria ? isAriaOn(b) : (b as HTMLInputElement).checked] as const);
+      return () => {
+        for (const [b, on] of states) {
+          const now = h.aria ? isAriaOn(b) : (b as HTMLInputElement).checked;
+          if (now !== on) (h.aria ? realClick(b) : b.click());
+        }
+      };
+    }
+    if (h.kind === 'combobox' && h.aria) {
+      const was = currentValueOf(h);
+      return async () => {
+        if (currentValueOf(h) === was) return;
+        if (was) await pickAriaOption(h, was);
+        else {
+          realClick(h.el);
+          await wait(150);
+          const blank = Array.from(h.el.querySelectorAll<HTMLElement>('[role="option"]')).find(
+            (o) => o.getAttribute('data-value') === '' || /^(choose|select)\b/i.test((o.textContent ?? '').trim()),
+          );
+          if (blank) realClick(blank);
+          await wait(150);
+        }
+      };
+    }
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+      const was = el.value;
+      return () => {
+        if (el.value !== was) setNativeValue(el, was);
+      };
+    }
+    const html = el.innerHTML;
+    const text = el.textContent ?? '';
+    return () => {
+      if ((el.textContent ?? '') === text) return;
+      if (text.trim() === '') {
+        el.innerHTML = html;
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }));
+      } else setEditableText(el, text);
+    };
+  }
+
+  /** Puts `value` (already formatted for this control) into the field. */
+  async setValue(h: FieldHandle, value: string): Promise<{ ok: boolean; error?: string }> {
+    if (h.kind === 'file') return { ok: false, error: 'File inputs are never filled' };
+    this.remember(h, this.snapshot(h));
+    const el = h.el;
+    try {
+      switch (h.kind) {
+        case 'radio': {
+          const choice = h.choices?.find((c) => c.text === value);
+          if (!choice) return { ok: false, error: `Option "${value}" not found` };
+          if (h.aria) {
+            if (!isAriaOn(choice.el)) realClick(choice.el);
+          } else if (!(choice.el as HTMLInputElement).checked) choice.el.click();
+          return { ok: true };
+        }
+        case 'checkbox': {
+          if (h.multi) {
+            const wanted = new Set(value.split(/\s*,\s*/));
+            for (const c of h.choices ?? []) {
+              const on = h.aria ? isAriaOn(c.el) : (c.el as HTMLInputElement).checked;
+              if (on !== wanted.has(c.text)) (h.aria ? realClick(c.el) : c.el.click());
+            }
+            return { ok: true };
+          }
+          const want = value === 'true';
+          const on = h.aria ? isAriaOn(el) : (el as HTMLInputElement).checked;
+          if (on !== want) (h.aria ? realClick(el) : el.click());
+          return { ok: true };
+        }
+        case 'combobox':
+          if (h.aria) return (await pickAriaOption(h, value)) ? { ok: true } : { ok: false, error: `Option "${value}" not found` };
+          break;
+        case 'select': {
+          const choice = h.choices?.find((c) => c.text === value);
+          if (!choice?.value) return { ok: false, error: `Option "${value}" not found` };
+          setNativeValue(el as HTMLSelectElement, choice.value);
+          return { ok: true };
+        }
+      }
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+        el.focus();
+        setNativeValue(el, value);
+        return { ok: true };
+      }
+      setEditableText(el, value);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  }
+
+  /** Coloured outline + tooltip with the source (green filled, yellow suggestion, red needs you). */
+  highlight(h: FieldHandle, status: FillStatus, tooltip: string): void {
+    if (status === 'skipped') return;
+    this.remember(h);
+    const c = h.container;
+    c.style.outline = `2px solid ${STATUS_COLORS[status]}`;
+    c.style.outlineOffset = '2px';
+    c.setAttribute('title', `ApplyMind: ${tooltip}`);
+    c.setAttribute(STATUS_ATTR, status);
+  }
+
+  /** Restores every field and outline touched since the last revert. Returns how many fields were restored. */
+  async revertAll(): Promise<number> {
+    const entries = [...this.priors.values()].reverse();
+    for (const p of entries) {
+      try {
+        await p.restoreValue?.();
+      } catch {
+        // keep going: one broken widget must not block the rest
+      }
+      p.container.style.outline = p.style.outline;
+      p.container.style.outlineOffset = p.style.outlineOffset;
+      if (p.style.title === null) p.container.removeAttribute('title');
+      else p.container.setAttribute('title', p.style.title);
+      p.container.removeAttribute(STATUS_ATTR);
+    }
+    const n = entries.length;
+    this.priors.clear();
+    return n;
+  }
+}

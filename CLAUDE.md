@@ -506,8 +506,8 @@ Honest claim: "minimal and transparent", not "anonymous" — resume details can 
 
 Build adapters in this order. **Fill in the first two before week 2** (ask the user once at the start of week 2 if still blank; default: Internshala + Google Forms):
 
-- SITE_1: `__________` (default `internshala.com`)
-- SITE_2: `__________` (default `docs.google.com/forms`)
+- SITE_1: `internshala.com` (confirmed 2026-12-13)
+- SITE_2: `docs.google.com/forms` (confirmed 2026-12-13)
 - Then: `naukri.com` (needs Assist mode), `foundit.in`, `boards.greenhouse.io` / `job-boards.greenhouse.io`, `jobs.lever.co`, Workday (`*.myworkdayjobs.com`, shadow DOM + multi-step — last).
 
 For each site, save 2–3 real application pages as HTML into `tests/fixtures/<site>/` (user does this via Save Page As) and write e2e tests that load them.
@@ -632,6 +632,13 @@ Record any decision not covered above (date — decision — reason).
 - 2026-12-13 — Profile page edits identity, education, screening and skills as forms; experience, projects, certifications, languages and summaries are edited as JSON until the week 6 dashboard work.
 - 2026-12-13 — Settings Export/Import JSON and Clear all data move to week 6 together with the JSON export task. OpenRouter ZDR request option is wired in week 3 with `runTask`.
 - 2026-12-13 — Side panel opens from the popup button (needs a user gesture), not via a background message.
+- 2026-12-13 — Fill/Revert: background calls `window.__applymind.fill()/revert()` in every frame with `scripting.executeScript` (same isolated world as the content script). This returns one result per frame; a broadcast `tabs.sendMessage` only returns the first frame's answer. Last fill result per tab is kept in `chrome.storage.session` (`fill:<tabId>`) for the side panel.
+- 2026-12-13 — "Disable on this site" is stored as `'*'` in `settings.disabledFields[siteKey]` (no new settings field).
+- 2026-12-13 — Fill never overwrites a field that already has a value (status "Left as is").
+- 2026-12-13 — Rich-text editors (`contenteditable`, e.g. Internshala's Quill cover letter) are scanned as kind `textarea`. A lone checkbox's label is its question heading plus its own text, so consent wording is detected.
+- 2026-12-13 — Free-text fields with no unit hint get "6 LPA" for CTC and "Immediate" for a 0-day notice period; number inputs get bare numbers.
+- 2026-12-13 — Fixtures: `synthetic-*.html` (hand-written copies of each site's widget structure) are committed; real saved pages go in as `*.local.html`, gitignored because they can contain personal details. E2E serves them at the real site URL via `page.route` with all other requests blocked.
+- 2026-12-13 — Dev dependencies `jsdom` (DOM unit tests) and `@playwright/test` (e2e) added; `pnpm test:e2e` builds then runs Playwright.
 
 ---
 
@@ -642,7 +649,9 @@ Claude Code: tick items as they are completed and note anything left over.
 - [x] Week 1 — Foundation — done 2026-12-13 (typecheck clean, 87 unit tests pass, `pnpm build` OK; user confirmed the extension loads unpacked and Test connection succeeds with a Gemini key).
   - Done: WXT scaffold, all six entrypoints, Dexie schema (6 tables), Zod schemas, typed messages, Settings page + Test connection, "What was sent" page, Profile import/edit with TODO warning, full field-type taxonomy with rules + profile resolvers, `classify_fields` and `draft_open_answers` prompt specs.
   - Left over: Settings Export/Import/Clear (week 6); form editors for experience/projects (week 6).
-- [ ] Week 2 — Basic autofill (SITE_1, SITE_2)
+- [ ] Week 2 — Basic autofill (SITE_1, SITE_2) — code done 2026-12-13 (typecheck clean, 131 unit tests, 2 e2e tests pass in Chromium with the built extension, on synthetic fixtures). Waiting on: real saved pages from Internshala and Google Forms (`tests/fixtures/<site>/*.local.html`) and a manual fill on each live site.
+  - Done: `scanner.ts` (native + ARIA widgets, shadow DOM, label chain, stable ids), `formatter.ts` (LPA/₹/monthly, notice ranges, dates, option matching, phone, CGPA↔% as suggestion), rule matching in `matcher.ts`, `filler.ts` (native setter + events, ARIA clicks, outlines + tooltips, Revert all), adapters `sites/internshala.ts` and `sites/googleForms.ts`, popup Fill/Revert, side panel Fill/Revert/Disable on this site + per-field list.
+  - Left over: adapter selectors for Internshala are best-effort until checked against real pages.
 - [ ] Week 3 — LLM mapping and capture
 - [ ] Week 4 — Answer bank brain
 - [ ] Week 5 — Metrics and MVP gate

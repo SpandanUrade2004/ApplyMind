@@ -1,0 +1,86 @@
+<!doctype html>
+<!--
+  SYNTHETIC fixture: hand-written to copy the shape of an Internshala application form (cover letter in a
+  Quill editor, availability radios, assessment questions in containers, a select, a resume upload).
+  Not a saved real page. Real saved pages go in *.local.html (gitignored).
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Apply: Data Science Internship (synthetic)</title>
+  </head>
+  <body>
+    <form id="application-form" action="https://example.invalid/submit" method="post">
+      <div class="form-group" id="cover-letter-group">
+        <label class="question-heading">Cover letter</label>
+        <div class="ql-container"><div class="ql-editor" contenteditable="true"><p><br /></p></div></div>
+      </div>
+
+      <div class="form-group" id="availability-group">
+        <label class="question-heading">Are you available to join immediately?</label>
+        <div><input type="radio" id="avail-yes" name="confirm_availability" value="yes" /><label for="avail-yes">Yes, I am available to join immediately</label></div>
+        <div><input type="radio" id="avail-no" name="confirm_availability" value="no" /><label for="avail-no">No (please specify your availability)</label></div>
+      </div>
+
+      <div class="assessment_question">
+        <label for="q-stipend">Please share your expected stipend per month</label>
+        <input type="number" id="q-stipend" name="assessment_question_1" />
+      </div>
+
+      <div class="assessment_question">
+        <label for="q-city">Your current city</label>
+        <input type="text" id="q-city" name="assessment_question_2" />
+      </div>
+
+      <div class="assessment_question">
+        <label for="q-github">Share your GitHub profile link</label>
+        <input type="url" id="q-github" name="assessment_question_3" />
+      </div>
+
+      <div class="assessment_question">
+        <label for="q-10th">10th percentage</label>
+        <input type="text" id="q-10th" name="assessment_question_4" />
+      </div>
+
+      <div class="assessment_question">
+        <label for="q-12th">12th percentage</label>
+        <input type="text" id="q-12th" name="assessment_question_5" />
+      </div>
+
+      <div class="assessment_question">
+        <label for="q-degree">Degree</label>
+        <select id="q-degree" name="assessment_question_6">
+          <option value="">Select</option>
+          <option value="btech">BTech</option>
+          <option value="bsc">BSc</option>
+          <option value="mca">MCA</option>
+        </select>
+      </div>
+
+      <div class="assessment_question">
+        <label for="q-project">Describe a project you are proud of</label>
+        <textarea id="q-project" name="assessment_question_7" maxlength="1000"></textarea>
+      </div>
+
+      <div class="form-group">
+        <label for="resume">Upload resume</label>
+        <input type="file" id="resume" name="resume" />
+      </div>
+
+      <div class="form-group">
+        <input type="checkbox" id="terms" name="terms" /><label for="terms">I agree to the terms and conditions</label>
+      </div>
+
+      <input type="hidden" name="csrf" value="x" />
+      <button type="submit" id="submit">Submit</button>
+    </form>
+
+    <script>
+      window.__submitted = false;
+      document.getElementById('application-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        window.__submitted = true;
+      });
+    </script>
+  </body>
+</html>

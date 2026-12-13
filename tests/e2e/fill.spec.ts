@@ -1,0 +1,66 @@
+// E2E: real built extension, fixture pages at their real URLs. Fill → assert values + highlights →
+// Revert all → assert the page is exactly as before. Nothing is ever submitted.
+import {
+  SITE_URLS,
+  expect,
+  fixturePages,
+  formState,
+  importExampleProfile,
+  openFixture,
+  sendToBackground,
+  test,
+} from './fixtures';
+
+for (const [site, url] of Object.entries(SITE_URLS)) {
+  for (const { name, file } of fixturePages(site)) {
+    test(`${site}/${name}: fills, highlights, reverts, never submits`, async ({ context, extPage }) => {
+      await importExampleProfile(extPage);
+      const page = await openFixture(context, url, file);
+      const before = await formState(page);
+
+      const filled = await sendToBackground(extPage, 'fillTab', url);
+      expect(filled, filled.error).toMatchObject({ ok: true });
+      expect(filled.counts!.total).toBeGreaterThan(0);
+      expect(filled.counts!.filled).toBeGreaterThan(0);
+      await expect(page.locator('[data-applymind-status="filled"]').first()).toBeVisible();
+      expect(await page.evaluate(() => (window as unknown as { __submitted?: boolean }).__submitted ?? false)).toBe(false);
+
+      if (name.startsWith('synthetic')) await syntheticChecks[site]?.(page);
+
+      const reverted = await sendToBackground(extPage, 'revertTab', url);
+      expect(reverted, reverted.error).toMatchObject({ ok: true });
+      expect(reverted.reverted).toBeGreaterThan(0);
+      expect(await formState(page)).toEqual(before);
+      await expect(page.locator('[data-applymind-status]')).toHaveCount(0);
+      expect(await page.evaluate(() => (window as unknown as { __submitted?: boolean }).__submitted ?? false)).toBe(false);
+    });
+  }
+}
+
+type Page = Awaited<ReturnType<typeof openFixture>>;
+
+const syntheticChecks: Record<string, (page: Page) => Promise<void>> = {
+  googleForms: async (page) => {
+    await expect(page.locator('input[aria-labelledby="h-name"]')).toHaveValue('Asha Example');
+    await expect(page.locator('input[aria-labelledby="h-email"]')).toHaveValue('asha@example.com');
+    await expect(page.locator('input[aria-labelledby="h-phone"]')).toHaveValue('9000000000');
+    await expect(page.locator('input[aria-labelledby="h-dob"]')).toHaveValue('2003-01-15');
+    await expect(page.locator('[role="radio"][data-value="2025"]')).toHaveAttribute('aria-checked', 'true');
+    await expect(page.locator('[role="option"][data-value="Immediate"]')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('[aria-label="Remote"]')).toHaveAttribute('aria-checked', 'true');
+    // consent is never ticked, open questions are left for the user (red)
+    await expect(page.locator('[aria-label^="I agree"]')).toHaveAttribute('aria-checked', 'false');
+    await expect(page.locator('textarea[aria-labelledby="h-why"]')).toHaveValue('');
+    await expect(page.locator('textarea[aria-labelledby="h-why"]')).toHaveAttribute('data-applymind-status', 'needs_you');
+  },
+  internshala: async (page) => {
+    await expect(page.locator('#avail-yes')).toBeChecked();
+    await expect(page.locator('#q-stipend')).toHaveValue('20000');
+    await expect(page.locator('#q-city')).toHaveValue('Pune');
+    await expect(page.locator('#q-10th')).toHaveValue('90');
+    await expect(page.locator('#q-degree')).toHaveValue('btech');
+    await expect(page.locator('#terms')).not.toBeChecked();
+    await expect(page.locator('#resume')).toHaveAttribute('data-applymind-status', 'needs_you');
+    await expect(page.locator('.ql-editor')).toHaveAttribute('data-applymind-status', 'needs_you');
+  },
+};

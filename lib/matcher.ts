@@ -1,0 +1,121 @@
+// Matching (section 8.2). Week 2: step 1 (rules from profile) and step 5 (needs you).
+// Answer bank (step 2–3) arrives in week 4, the batched LLM call (step 4) in week 3.
+import { classifyField, FIELD_TYPE_SPECS, resolveFromProfile, type FieldType } from './fieldTypes';
+import { cgpaToPercentage, formatValue, percentageToCgpa } from './formatter';
+import type { Profile, ScannedField } from './types';
+
+export type FillStatus = 'filled' | 'suggested' | 'needs_you' | 'skipped';
+export type FillSource = 'profile' | 'none';
+
+export interface FillDecision {
+  fieldId: string;
+  label: string;
+  fieldType?: FieldType;
+  status: FillStatus;
+  /** Value to put in the control (already formatted). Present for filled / suggested. */
+  value?: string;
+  source: FillSource;
+  /** Plain-words reason shown in the tooltip and side panel. */
+  note?: string;
+}
+
+export interface MatchOptions {
+  /** Field ids the user disabled on this site. */
+  disabledFieldIds?: ReadonlySet<string>;
+}
+
+const SKIP_IF_FILLED_KINDS = new Set(['text', 'email', 'tel', 'number', 'date', 'textarea', 'select', 'combobox', 'radio']);
+
+/** Score conversion when the profile has the other unit (always a suggestion). */
+function convertedScore(type: FieldType, profile: Profile): { value: string; note: string } | undefined {
+  const ug = profile.education.find((e) => e.level === 'ug');
+  if (!ug) return undefined;
+  if (type === 'ug_percentage' && ug.score.kind === 'cgpa') {
+    return { value: String(cgpaToPercentage(ug.score.value, ug.score.outOf)), note: 'Converted from CGPA × 9.5 — check your university formula' };
+  }
+  if (type === 'ug_cgpa' && ug.score.kind === 'percentage') {
+    return { value: String(percentageToCgpa(ug.score.value)), note: 'Converted from percentage ÷ 9.5 — check' };
+  }
+  return undefined;
+}
+
+export function matchField(field: ScannedField, profile: Profile, opts: MatchOptions = {}): FillDecision {
+  const base = { fieldId: field.fieldId, label: field.label, source: 'none' as const };
+
+  if (opts.disabledFieldIds?.has(field.fieldId)) return { ...base, status: 'skipped', note: 'Disabled on this site' };
+
+  const type = classifyField(field);
+  const withType = type ? { ...base, fieldType: type } : base;
+
+  if (field.kind === 'file') {
+    return {
+      ...withType,
+      status: 'needs_you',
+      note: type === 'resume_upload' || !type ? 'Upload your resume here yourself' : 'Upload this file yourself',
+    };
+  }
+  if (type === 'consent_checkbox') return { ...withType, status: 'needs_you', note: 'Read and tick this yourself if you agree' };
+
+  if (SKIP_IF_FILLED_KINDS.has(field.kind) && field.currentValue.trim() !== '') {
+    return { ...withType, status: 'skipped', note: 'Already has a value' };
+  }
+
+  if (!type) return { ...withType, status: 'needs_you', note: 'Not recognised by rules yet' };
+
+  const spec = FIELD_TYPE_SPECS[type];
+  if (spec.group === 'open') return { ...withType, status: 'needs_you', note: 'Open question — write or review this yourself' };
+
+  let value = resolveFromProfile(type, profile, field);
+  let conversionNote: string | undefined;
+  if (value === undefined) {
+    const conv = convertedScore(type, profile);
+    if (conv) {
+      value = conv.value;
+      conversionNote = conv.note;
+    }
+  }
+  if (value === undefined) return { ...withType, status: 'needs_you', note: 'No value in your profile for this' };
+
+  const formatted = formatValue(type, value, field);
+  if (!formatted.ok) return { ...withType, status: 'needs_you', note: formatted.reason };
+
+  const note = conversionNote ?? formatted.suggestion;
+  return {
+    ...withType,
+    status: note ? 'suggested' : 'filled',
+    value: formatted.value,
+    source: 'profile',
+    note: note ?? 'From your profile',
+  };
+}
+
+export function matchByRules(fields: ScannedField[], profile: Profile, opts: MatchOptions = {}): FillDecision[] {
+  return fields.map((f) => matchField(f, profile, opts));
+}
+
+export interface FillCounts {
+  total: number;
+  filled: number;
+  suggested: number;
+  needsYou: number;
+  skipped: number;
+}
+
+export function countDecisions(ds: Array<Pick<FillDecision, 'status'>>): FillCounts {
+  return {
+    total: ds.length,
+    filled: ds.filter((d) => d.status === 'filled').length,
+    suggested: ds.filter((d) => d.status === 'suggested').length,
+    needsYou: ds.filter((d) => d.status === 'needs_you').length,
+    skipped: ds.filter((d) => d.status === 'skipped').length,
+  };
+}
+
+export function summarizeCounts(c: FillCounts): string {
+  if (!c.total) return 'No form fields found on this page.';
+  const parts = [`${c.filled} filled`];
+  if (c.suggested) parts.push(`${c.suggested} to check`);
+  if (c.needsYou) parts.push(`${c.needsYou} need you`);
+  if (c.skipped) parts.push(`${c.skipped} left as is`);
+  return parts.join(' · ');
+}
