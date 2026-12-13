@@ -646,6 +646,9 @@ Record any decision not covered above (date — decision — reason).
 - 2026-12-13 — `assertNoPII` runs before every call in all builds, not only dev builds: a stopped request is safer than a leak.
 - 2026-12-13 — Until embeddings (week 4), an existing answer is matched by field type + normalized question text. Short answers that contain personal details are not stored.
 - 2026-12-13 — Answer bank page shows a read-only list with delete in week 3 so saved answers can be checked; the full editor stays in week 6.
+- 2026-12-13 — Fill runs in two steps: rule values are filled at once, then the single AI call runs and only the fields it changed are updated (`matchFields` → `aiFields`). The page is useful while the AI works.
+- 2026-12-13 — Background keeps itself alive during AI calls (an extension API call every 20 s); Chrome otherwise stops the worker after ~30 s of waiting on a fetch. An empty reply from background becomes a plain "try again" error.
+- 2026-12-13 — Gemini calls ask for low thinking (2.5 Flash: budget 0; 2.5 Pro: 128; Gemini 3+/4: level "low"); if the model rejects that setting the call is retried once without it. A timeout is not retried (it would double the wait); unknown questions stay with the user.
 
 ---
 

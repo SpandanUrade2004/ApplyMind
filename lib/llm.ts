@@ -4,7 +4,7 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createGroq } from '@ai-sdk/groq';
 import { createOpenAI } from '@ai-sdk/openai';
-import { APICallError, generateObject, generateText, NoObjectGeneratedError, type LanguageModel } from 'ai';
+import { APICallError, generateObject, generateText, NoObjectGeneratedError, type JSONValue, type LanguageModel } from 'ai';
 import { LLM_MAX_RETRIES, LLM_TIMEOUT_MS, PROVIDER_LABELS } from './constants';
 import { db } from './db';
 import type { TestConnectionResult } from './messages';
@@ -51,6 +51,24 @@ export function getModel(s: Settings): LanguageModel {
   }
 }
 
+/**
+ * Keeps "thinking" models short: our tasks are small classification/drafting jobs with strict schemas, and
+ * default thinking makes Gemini miss the 30 s timeout. Only set for model families known to accept the value.
+ */
+export function speedOptions(s: Pick<Settings, 'provider' | 'model'>): Record<string, Record<string, JSONValue>> | undefined {
+  if (s.provider !== 'gemini') return undefined;
+  const m = s.model.toLowerCase().replace(/^models\//, '');
+  if (/^gemini-2\.5-flash/.test(m)) return { google: { thinkingConfig: { thinkingBudget: 0 } } };
+  if (/^gemini-2\.5-pro/.test(m)) return { google: { thinkingConfig: { thinkingBudget: 128 } } };
+  if (/^gemini-(3|4)/.test(m) && !/image|banana/.test(m)) return { google: { thinkingConfig: { thinkingLevel: 'low' } } };
+  return undefined;
+}
+
+/** A 400 caused by the speed options themselves (model rejects the thinking setting): retry without them. */
+function isThinkingRejection(err: unknown): boolean {
+  return APICallError.isInstance(err) && err.statusCode === 400 && /thinking/i.test(`${err.message} ${err.responseBody ?? ''}`);
+}
+
 export function isConfigured(s: Settings): boolean {
   return s.apiKey.trim() !== '' && s.model.trim() !== '';
 }
@@ -81,7 +99,9 @@ export function describeLlmError(err: unknown, s: Pick<Settings, 'provider' | 'm
     if (status && status >= 500) return `${name} had a server error (${status}). Try again shortly.`;
   }
   const msg = err instanceof Error ? err.message : String(err);
-  if (/timeout|aborted/i.test(msg)) return `${name} did not answer within ${LLM_TIMEOUT_MS / 1000} seconds.`;
+  if (/timeout|aborted/i.test(msg)) {
+    return `${name} did not answer within ${LLM_TIMEOUT_MS / 1000} seconds, so unknown questions were left for you. A faster model (a "Flash" or "Lite" one) usually answers in a few seconds.`;
+  }
   if (/failed to fetch|network/i.test(msg)) return `Could not reach ${name}. Check your internet connection.`;
   return `${name} request failed: ${msg.slice(0, 200)}`;
 }
@@ -123,6 +143,7 @@ export async function runTask<I, O>(
   const model = ctx.model ?? getModel(settings);
   let prompt = basePrompt;
   let lastError = '';
+  let providerOptions = speedOptions(settings);
   for (let attempt = 0; attempt <= LLM_MAX_RETRIES; attempt++) {
     const started = Date.now();
     const { signal, clear } = timeoutSignal();
@@ -136,6 +157,7 @@ export async function runTask<I, O>(
         temperature: 0,
         maxRetries: 0,
         abortSignal: signal,
+        ...(providerOptions ? { providerOptions } : {}),
       });
       const output = res.object as O;
       const problems = spec.validate?.(input, output) ?? [];
@@ -158,6 +180,10 @@ export async function runTask<I, O>(
         ok: false,
         error: message,
       });
+      if (providerOptions && isThinkingRejection(err)) {
+        providerOptions = undefined; // this model does not take the speed setting: try once without it
+        continue;
+      }
       if (!shape) return { ok: false, error: message, reason: 'provider' };
       lastError = message.slice(0, 500);
     } finally {
@@ -184,12 +210,14 @@ export async function testConnection(s: Settings): Promise<TestConnectionResult>
     promptText: TEST_PROMPT,
   };
   try {
+    const providerOptions = speedOptions(s);
     const res = await generateText({
       model: getModel(s),
       prompt: TEST_PROMPT,
       temperature: 0,
       maxRetries: 0,
       abortSignal: signal,
+      ...(providerOptions ? { providerOptions } : {}),
     });
     const durationMs = Date.now() - started;
     await logRequest({ ...base, responseText: res.text, durationMs, ok: true });

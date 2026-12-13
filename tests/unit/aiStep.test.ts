@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { applyAiResult, planAiStep, profileFacts } from '@/lib/aiStep';
 import { DEFAULT_THRESHOLDS } from '@/lib/constants';
 import { db } from '@/lib/db';
-import { runTask } from '@/lib/llm';
+import { runTask, speedOptions } from '@/lib/llm';
+import { APICallError } from 'ai';
 import { matchByRules } from '@/lib/matcher';
 import { parseProfileJson } from '@/lib/profile';
 import { fillFormPrompt, type FillFormOutput } from '@/lib/prompts/fill_form';
@@ -196,5 +197,39 @@ describe('runTask', () => {
   it('does not call anything without a key', async () => {
     const res = await runTask(fillFormPrompt, input, { settings: { ...settings, apiKey: '' }, identity: profile.identity });
     expect(res).toMatchObject({ ok: false, reason: 'not_configured' });
+  });
+});
+
+describe('speedOptions', () => {
+  it('keeps Gemini thinking short only for known families', () => {
+    expect(speedOptions({ provider: 'gemini', model: 'gemini-2.5-flash' })).toEqual({ google: { thinkingConfig: { thinkingBudget: 0 } } });
+    expect(speedOptions({ provider: 'gemini', model: 'models/gemini-3.5-flash' })).toEqual({ google: { thinkingConfig: { thinkingLevel: 'low' } } });
+    expect(speedOptions({ provider: 'gemini', model: 'gemma-3-27b-it' })).toBeUndefined();
+    expect(speedOptions({ provider: 'openai', model: 'gpt-5-mini' })).toBeUndefined();
+  });
+
+  it('retries without the setting if the model rejects it', async () => {
+    const settings: Settings = {
+      provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'k', autoFillThreshold: 0.85, suggestThreshold: 0.7,
+      llmConfidenceThreshold: 0.8, enabledSites: [], disabledFields: {}, assistMode: true, zdrOnly: false,
+    };
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      doGenerate: async (opts) => {
+        calls++;
+        if (opts.providerOptions?.google) {
+          throw new APICallError({ message: 'Thinking level is not supported', url: 'x', requestBodyValues: {}, statusCode: 400, isRetryable: false });
+        }
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ fields: [], drafts: [] }) }],
+          finishReason: { unified: 'stop', raw: 'stop' },
+          usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+          warnings: [],
+        };
+      },
+    });
+    const res = await runTask(fillFormPrompt, { fields: [], allowedTypes: [], questions: [], facts: [] }, { settings, identity: profile.identity, model });
+    expect(res.ok).toBe(true);
+    expect(calls).toBe(2);
   });
 });

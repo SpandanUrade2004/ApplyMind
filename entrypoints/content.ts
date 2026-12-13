@@ -14,9 +14,11 @@ import {
   type FillReportItem,
   type FrameFillResult,
 } from '@/lib/messages';
+import type { FillDecision } from '@/lib/matcher';
 import { currentValueOf, scan, type FieldHandle } from '@/lib/scanner';
 import { pickAdapter } from '@/lib/sites';
 import { EditTracker } from '@/lib/tracker';
+import type { ScannedField } from '@/lib/types';
 
 declare global {
   interface Window {
@@ -34,21 +36,11 @@ function tooltipFor(item: FillReportItem): string {
   return `${item.source}${item.note ? ` — ${item.note}` : ''}`;
 }
 
-async function fill(): Promise<FrameFillResult> {
-  const url = location.href;
-  const scanned = scan(document, pickAdapter(url));
-  handles = scanned.handles;
-  const { fields } = scanned;
-  if (!fields.length) return { ok: true, url, items: [] };
-  const res = await sendMessage('matchFields', { fields, url });
-  if (!res.ok) return res;
-
-  const frame = window === window.top ? 'top' : location.host;
-  const kinds = new Map(fields.map((f) => [f.fieldId, f.kind]));
+async function apply(decisions: FillDecision[], kinds: Map<string, ScannedField['kind']>, frame: string): Promise<FillReportItem[]> {
   const items: FillReportItem[] = [];
   tracker.suppress = true;
   try {
-    for (const d of res.decisions) {
+    for (const d of decisions) {
       const h = handles.get(d.fieldId);
       if (!h) continue;
       let item: FillReportItem = { ...d, frame, kind: kinds.get(d.fieldId) };
@@ -62,8 +54,40 @@ async function fill(): Promise<FrameFillResult> {
   } finally {
     tracker.suppress = false;
   }
+  return items;
+}
+
+async function fill(): Promise<FrameFillResult> {
+  const url = location.href;
+  const scanned = scan(document, pickAdapter(url));
+  handles = scanned.handles;
+  const { fields } = scanned;
+  if (!fields.length) return { ok: true, url, items: [] };
+  const frame = window === window.top ? 'top' : location.host;
+  const kinds = new Map(fields.map((f) => [f.fieldId, f.kind]));
+
+  // Step 1: fill what rules know right away, so the page is useful while the AI step runs.
+  const rules = await sendMessage('matchFields', { fields, url });
+  if (!rules?.ok) return rules ?? { ok: false, error: 'ApplyMind background did not answer — try again.' };
+  let items = await apply(rules.decisions, kinds, frame);
   tracker.register(fields, handles, items);
-  return { ok: true, url, items, company: res.company, role: res.role, aiNote: res.aiNote };
+
+  // Step 4: one AI call for what is left; apply only the fields it changed.
+  if (!items.some((i) => i.status === 'needs_you')) return { ok: true, url, items };
+  const ai = await sendMessage('aiFields', { fields, decisions: rules.decisions, url }).catch((e: unknown) => ({
+    ok: false as const,
+    error: e instanceof Error ? e.message : String(e),
+  }));
+  if (!ai?.ok) return { ok: true, url, items, aiNote: ai?.error ?? 'The AI step did not answer — unknown questions were left for you.' };
+  const before = new Map(rules.decisions.map((d) => [d.fieldId, d]));
+  const changed = ai.decisions.filter((d) => {
+    const b = before.get(d.fieldId);
+    return !b || b.status !== d.status || b.value !== d.value || b.note !== d.note;
+  });
+  const updated = new Map((await apply(changed, kinds, frame)).map((i) => [i.fieldId, i]));
+  items = items.map((i) => updated.get(i.fieldId) ?? i);
+  tracker.register(fields, handles, items);
+  return { ok: true, url, items, company: ai.company, role: ai.role, aiNote: ai.aiNote };
 }
 
 async function edit(fieldId: string, action: EditAction, value?: string): Promise<EditResult> {

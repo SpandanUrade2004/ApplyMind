@@ -58,7 +58,10 @@ export interface MessageMap {
   openDashboard: { req: Record<string, never>; res: { ok: true } };
   fillTab: { req: { tabId?: number }; res: { ok: true; counts: FillCounts; aiNote?: string } | Fail };
   revertTab: { req: { tabId?: number }; res: { ok: true; reverted: number } | Fail };
-  matchFields: { req: { fields: ScannedField[]; url: string }; res: ({ ok: true; decisions: FillDecision[] } & PageContext) | Fail };
+  /** Step 1: rules only (fast, local). */
+  matchFields: { req: { fields: ScannedField[]; url: string }; res: { ok: true; decisions: FillDecision[] } | Fail };
+  /** Step 4: the one batched AI call for what rules left unresolved; returns the merged decisions. */
+  aiFields: { req: { fields: ScannedField[]; decisions: FillDecision[]; url: string }; res: ({ ok: true; decisions: FillDecision[] } & PageContext) | Fail };
   /** From the content script on submit / pagehide. */
   saveAnswers: { req: { url: string; entries: CapturedField[]; trigger: 'submit' | 'pagehide' | 'button' }; res: SaveAnswersResult };
   /** From the side panel's Save answers button. */
@@ -80,7 +83,9 @@ type Payload<K extends MessageType> = MessageMap[K]['req'] extends Record<string
 /** To background / extension pages. */
 export async function sendMessage<K extends MessageType>(type: K, ...payload: Payload<K>): Promise<ResponseOf<K>> {
   const msg = { type, ...(payload[0] ?? {}) };
-  return (await browser.runtime.sendMessage(msg)) as ResponseOf<K>;
+  const res = (await browser.runtime.sendMessage(msg)) as ResponseOf<K> | undefined;
+  // An empty reply means the background was restarted mid-request: report it instead of crashing the caller.
+  return res ?? ({ ok: false, error: 'ApplyMind was restarted by Chrome during this step — please try again.' } as ResponseOf<K>);
 }
 
 export function isMessage(value: unknown): value is Message {

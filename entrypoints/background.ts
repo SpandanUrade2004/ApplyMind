@@ -60,6 +60,19 @@ async function isSiteDisabled(url: string): Promise<boolean> {
   return (s.disabledFields[siteKey(url)] ?? []).includes('*');
 }
 
+/**
+ * Chrome stops an idle service worker after ~30 s, and waiting on a fetch does not count as activity.
+ * A cheap extension API call every 20 s keeps it alive while a long AI call runs.
+ */
+async function keepAlive<T>(work: () => Promise<T>): Promise<T> {
+  const timer = setInterval(() => void browser.runtime.getPlatformInfo(), 20_000);
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+  }
+}
+
 /** Staged status line for the side panel (section 8.7). */
 async function setStage(tabId: number | undefined, text: string | null): Promise<void> {
   if (tabId === undefined) return;
@@ -90,32 +103,36 @@ async function saveAnswers(url: string, entries: CapturedField[], tabId?: number
 const handlers: { [K in MessageType]?: Handler<K> } = {
   ping: async () => ({ ok: true, from: 'background' }),
 
-  testConnection: async () => testConnection(await getSettings()),
+  testConnection: async () => keepAlive(async () => testConnection(await getSettings())),
 
   openDashboard: async () => {
     await browser.tabs.create({ url: browser.runtime.getURL('/dashboard.html') });
     return { ok: true };
   },
 
-  matchFields: async ({ fields, url }, sender) => {
+  matchFields: async ({ fields, url }) => {
+    const profile = await getProfile();
+    if (!profile) return { ok: false, error: NO_PROFILE };
+    const settings = await getSettings();
+    const disabledFieldIds = new Set(settings.disabledFields[siteKey(url)] ?? []);
+    return { ok: true, decisions: matchByRules(fields, profile, { disabledFieldIds }) };
+  },
+
+  aiFields: async ({ fields, decisions }, sender) => {
     const profile = await getProfile();
     if (!profile) return { ok: false, error: NO_PROFILE };
     const settings = await getSettings();
     const tabId = sender.tab?.id;
-    const disabledFieldIds = new Set(settings.disabledFields[siteKey(url)] ?? []);
-    const decisions = matchByRules(fields, profile, { disabledFieldIds });
-
-    // Step 4: one batched AI call for everything rules left unresolved in this frame.
     const plan = planAiStep(fields, decisions, profile);
     if (!plan) return { ok: true, decisions };
-    const local = decisions.filter((d) => d.status === 'filled' || d.status === 'suggested').length;
     if (!isConfigured(settings)) {
       return { ok: true, decisions, aiNote: 'AI is not set up, so unknown questions were left for you (Settings → provider, model, key).' };
     }
+    const local = decisions.filter((d) => d.status === 'filled' || d.status === 'suggested').length;
     const n = plan.input.fields.length;
     const q = plan.input.questions.length;
-    await setStage(tabId, `${local} field${local === 1 ? '' : 's'} matched locally → ${n ? `Classifying ${n} field${n === 1 ? '' : 's'}` : ''}${n && q ? ' and ' : ''}${q ? `drafting ${q} answer${q === 1 ? '' : 's'}` : ''}…`);
-    const res = await runTask(fillFormPrompt, plan.input, { settings, identity: profile.identity });
+    await setStage(tabId, `${local} field${local === 1 ? '' : 's'} filled locally → ${n ? `Classifying ${n} field${n === 1 ? '' : 's'}` : ''}${n && q ? ' and ' : ''}${q ? `drafting ${q} answer${q === 1 ? '' : 's'}` : ''}…`);
+    const res = await keepAlive(() => runTask(fillFormPrompt, plan.input, { settings, identity: profile.identity }));
     if (!res.ok) return { ok: true, decisions, aiNote: res.error };
     const merged = applyAiResult(fields, decisions, plan, res.output, profile, {
       threshold: settings.llmConfidenceThreshold,
