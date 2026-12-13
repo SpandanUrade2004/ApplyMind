@@ -14,11 +14,25 @@ const MAX_FACTS = 25;
 
 const isTodo = (s: string | undefined) => !s || /\bTODO\b/.test(s);
 
+/** Month (1–12) after which a degree ending this year counts as completed (Indian courses end by May–July). */
+const COURSE_END_MONTH = 7;
+
+/**
+ * Degree status in plain words. A course whose final year is over is "completed", even if the certificate has not
+ * arrived; only a later end year (or this year before July) is "final-year / graduating".
+ */
+export function degreeFact(e: Profile['education'][number], now: Date = new Date()): string {
+  const name = `${e.degree}${e.branch ? ` in ${e.branch}` : ''}`;
+  const year = now.getFullYear();
+  const done = e.endYear < year || (e.endYear === year && now.getMonth() + 1 >= COURSE_END_MONTH);
+  return done ? `Completed ${name} in ${e.endYear}` : `${name} student, graduating in ${e.endYear}`;
+}
+
 /** Non-identity profile facts for drafts: education summary, skills, experience and project lines (rule 4: no identity). */
-export function profileFacts(p: Profile): string[] {
+export function profileFacts(p: Profile, now: Date = new Date()): string[] {
   const facts: string[] = [];
-  const ug = p.education.find((e) => e.level === 'ug' || e.level === 'pg');
-  if (ug?.degree) facts.push(`${ug.degree}${ug.branch ? ` in ${ug.branch}` : ''}, ${ug.endYear >= new Date().getFullYear() ? 'graduating' : 'graduated'} ${ug.endYear}`);
+  const ug = p.education.find((e) => e.level === 'pg') ?? p.education.find((e) => e.level === 'ug');
+  if (ug?.degree) facts.push(degreeFact(ug, now));
   for (const s of Object.values(p.summaryByTrack ?? {})) if (!isTodo(s)) facts.push(s);
   const skills = p.skills.map((s) => s.name).filter((n) => !isTodo(n));
   if (skills.length) facts.push(`Skills: ${skills.join(', ')}`);

@@ -650,6 +650,7 @@ Record any decision not covered above (date — decision — reason).
 - 2026-12-13 — Background keeps itself alive during AI calls (an extension API call every 20 s); Chrome otherwise stops the worker after ~30 s of waiting on a fetch. An empty reply from background becomes a plain "try again" error.
 - 2026-12-13 — Gemini calls ask for low thinking (2.5 Flash: budget 0; 2.5 Pro: 128; Gemini 3+/4: level "low"); if the model rejects that setting the call is retried once without it. A timeout is not retried (it would double the wait); unknown questions stay with the user.
 - 2026-12-13 — Gemini 3 and newer (direct or via OpenRouter `google/…`) run at the provider's default temperature instead of 0: Google warns that lower values can make these thinking models loop, and the user's calls hung for 30 s while the same request without `temperature: 0` answered in 1.5 s. Outputs are still fixed by strict schemas and deterministic validation. All other models keep temperature 0.
+- 2026-12-13 — Draft facts describe the degree by date: a course whose end year has passed, or ends this year and it is July or later, is "Completed <degree> in <year>" (certificate pending does not matter); otherwise "<degree> student, graduating in <year>".
 - 2026-12-13 — Failed AI calls log the provider's raw error (name, HTTP status, message, body; never the key) next to the plain-words message, and a timeout is only reported when our own 30 s timer fired.
 
 ---

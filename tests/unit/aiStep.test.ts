@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import { MockLanguageModelV4 } from 'ai/test';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { applyAiResult, planAiStep, profileFacts } from '@/lib/aiStep';
+import { applyAiResult, degreeFact, planAiStep, profileFacts } from '@/lib/aiStep';
 import { DEFAULT_THRESHOLDS } from '@/lib/constants';
 import { db } from '@/lib/db';
 import { runTask, speedOptions, temperatureFor } from '@/lib/llm';
@@ -241,5 +241,17 @@ describe('temperatureFor', () => {
     expect(temperatureFor({ provider: 'gemini', model: 'models/gemini-4-neon' })).toBeUndefined();
     expect(temperatureFor({ provider: 'openrouter', model: 'google/gemini-3.7-flash' })).toBeUndefined();
     expect(temperatureFor({ provider: 'openai', model: 'gpt-5-mini' })).toBe(0);
+  });
+});
+
+describe('degreeFact', () => {
+  const ug = { level: 'ug' as const, institution: 'X', degree: 'B.Tech', branch: 'CSE', endYear: 2026, score: { kind: 'cgpa' as const, value: 7, outOf: 10 } };
+  it('calls a course that ended this year completed, not "pursuing"', () => {
+    expect(degreeFact(ug, new Date('2026-12-13'))).toBe('Completed B.Tech in CSE in 2026');
+    expect(degreeFact(ug, new Date('2027-03-01'))).toBe('Completed B.Tech in CSE in 2026');
+  });
+  it('is still a student before the course ends', () => {
+    expect(degreeFact(ug, new Date('2026-03-01'))).toBe('B.Tech in CSE student, graduating in 2026');
+    expect(degreeFact({ ...ug, endYear: 2027 }, new Date('2026-12-13'))).toBe('B.Tech in CSE student, graduating in 2027');
   });
 });
