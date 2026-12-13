@@ -1,14 +1,22 @@
-// Content script (all frames). Scans, asks background for decisions, fills, highlights, reverts.
-// Background calls window.__applymind.fill()/revert() in each frame via scripting.executeScript.
+// Content script (all frames). Scans, asks background for decisions, fills, highlights, reverts, and
+// tracks edits so answers can be saved. Background calls window.__applymind.* via scripting.executeScript.
 // It never submits a form or clicks a submit button (rule 1).
 // Never import React, pdfjs-dist or @react-pdf/renderer here (rule 10).
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { TARGET_SITE_MATCHES } from '@/lib/constants';
 import { debug } from '@/lib/debug';
 import { Filler } from '@/lib/filler';
-import { sendMessage, type ContentApi, type FillReportItem, type FrameFillResult } from '@/lib/messages';
-import { scan } from '@/lib/scanner';
+import {
+  sendMessage,
+  type ContentApi,
+  type EditAction,
+  type EditResult,
+  type FillReportItem,
+  type FrameFillResult,
+} from '@/lib/messages';
+import { currentValueOf, scan, type FieldHandle } from '@/lib/scanner';
 import { pickAdapter } from '@/lib/sites';
+import { EditTracker } from '@/lib/tracker';
 
 declare global {
   interface Window {
@@ -17,29 +25,106 @@ declare global {
 }
 
 const filler = new Filler();
+const tracker = new EditTracker();
+let handles = new Map<string, FieldHandle>();
+let scannedForEdits = false;
+
+function tooltipFor(item: FillReportItem): string {
+  if (item.status === 'needs_you') return item.note ?? 'needs you';
+  return `${item.source}${item.note ? ` — ${item.note}` : ''}`;
+}
 
 async function fill(): Promise<FrameFillResult> {
   const url = location.href;
-  const { fields, handles } = scan(document, pickAdapter(url));
+  const scanned = scan(document, pickAdapter(url));
+  handles = scanned.handles;
+  const { fields } = scanned;
   if (!fields.length) return { ok: true, url, items: [] };
   const res = await sendMessage('matchFields', { fields, url });
   if (!res.ok) return res;
 
   const frame = window === window.top ? 'top' : location.host;
+  const kinds = new Map(fields.map((f) => [f.fieldId, f.kind]));
   const items: FillReportItem[] = [];
-  for (const d of res.decisions) {
-    const h = handles.get(d.fieldId);
-    if (!h) continue;
-    let item: FillReportItem = { ...d, frame };
-    if ((d.status === 'filled' || d.status === 'suggested') && d.value !== undefined) {
-      const applied = await filler.setValue(h, d.value);
-      if (!applied.ok) item = { ...item, status: 'needs_you', source: 'none', note: applied.error ?? 'Could not fill this field' };
+  tracker.suppress = true;
+  try {
+    for (const d of res.decisions) {
+      const h = handles.get(d.fieldId);
+      if (!h) continue;
+      let item: FillReportItem = { ...d, frame, kind: kinds.get(d.fieldId) };
+      if ((d.status === 'filled' || d.status === 'suggested') && d.value !== undefined) {
+        const applied = await filler.setValue(h, d.value);
+        if (!applied.ok) item = { ...item, status: 'needs_you', source: 'none', note: applied.error ?? 'Could not fill this field' };
+      }
+      filler.highlight(h, item.status, tooltipFor(item));
+      items.push(item);
     }
-    const tooltip = item.status === 'needs_you' ? (item.note ?? 'needs you') : `${item.source}${item.note ? ` — ${item.note}` : ''}`;
-    filler.highlight(h, item.status, tooltip);
-    items.push(item);
+  } finally {
+    tracker.suppress = false;
   }
-  return { ok: true, url, items };
+  tracker.register(fields, handles, items);
+  return { ok: true, url, items, company: res.company, role: res.role, aiNote: res.aiNote };
+}
+
+async function edit(fieldId: string, action: EditAction, value?: string): Promise<EditResult> {
+  const h = handles.get(fieldId);
+  if (!h) return { ok: false, error: 'Field not in this frame', missing: true };
+  if (action === 'accept') {
+    filler.highlight(h, 'filled', 'Accepted by you');
+  } else if (action === 'clear') {
+    tracker.suppress = true;
+    try {
+      const reverted = await filler.revertOne(fieldId);
+      if (!reverted && (h.el instanceof HTMLInputElement || h.el instanceof HTMLTextAreaElement)) await filler.setValue(h, '');
+    } finally {
+      tracker.suppress = false;
+    }
+    filler.highlight(h, 'needs_you', 'Cleared by you');
+  } else {
+    const res = await filler.setValue(h, value ?? '');
+    if (!res.ok) return { ok: false, error: res.error ?? 'Could not set this value' };
+    filler.highlight(h, 'filled', 'Edited by you');
+  }
+  tracker.markUserChoice(fieldId);
+  return { ok: true, value: currentValueOf(h) };
+}
+
+function flush(trigger: 'submit' | 'pagehide'): void {
+  const entries = tracker.snapshot();
+  if (!entries.length) return;
+  tracker.markFlushed(entries);
+  void sendMessage('saveAnswers', { url: location.href, entries, trigger }).catch(() => undefined);
+}
+
+const SUBMIT_LIKE = /\b(submit|apply|send|finish|done)\b/i;
+
+function startTracking(): void {
+  const onEdit = (ev: Event) => {
+    if (tracker.suppress) return;
+    if (tracker.onEvent(ev.target)) return;
+    // The user started typing before Fill: scan once so their answers are tracked too.
+    if (!scannedForEdits && tracker.size === 0 && ev.target instanceof Element) {
+      scannedForEdits = true;
+      const scanned = scan(document, pickAdapter(location.href));
+      handles = scanned.handles;
+      tracker.register(scanned.fields, handles);
+      tracker.onEvent(ev.target);
+    }
+  };
+  document.addEventListener('input', onEdit, true);
+  document.addEventListener('change', onEdit, true);
+  document.addEventListener('submit', () => flush('submit'), true);
+  document.addEventListener(
+    'click',
+    (ev) => {
+      const t = ev.target instanceof Element ? ev.target.closest('button, input[type="submit"], [role="button"]') : null;
+      if (!t) return;
+      const text = (t instanceof HTMLInputElement ? t.value : t.textContent) ?? '';
+      if ((t instanceof HTMLButtonElement && t.type === 'submit') || t instanceof HTMLInputElement || SUBMIT_LIKE.test(text)) flush('submit');
+    },
+    true,
+  );
+  window.addEventListener('pagehide', () => flush('pagehide'));
 }
 
 export default defineContentScript({
@@ -52,7 +137,14 @@ export default defineContentScript({
     window.__applymind = {
       fill: () => fill().catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) })),
       revert: () => filler.revertAll(),
+      snapshot: () => {
+        const entries = tracker.snapshot();
+        tracker.markFlushed(entries);
+        return entries;
+      },
+      edit,
     };
+    startTracking();
     debug('content script ready', location.host);
   },
 });

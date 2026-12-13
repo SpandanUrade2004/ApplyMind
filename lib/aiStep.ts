@@ -1,0 +1,164 @@
+// Matching step 4 (section 8.2): plan the single batched AI call from what rules left unresolved, and
+// apply its answer deterministically. The AI only names a field type, picks an existing option, or drafts
+// text; values for known types always come from the profile.
+import { FIELD_TYPE_SPECS, LLM_CLASSIFIABLE_FIELD_TYPES, resolveFromProfile, type FieldType } from './fieldTypes';
+import { formatValue } from './formatter';
+import type { FillDecision } from './matcher';
+import type { FillFormInput, FillFormOutput } from './prompts/fill_form';
+import type { Profile, ScannedField } from './types';
+
+const CHOICE_KINDS = new Set(['select', 'radio', 'combobox']);
+const TEXT_KINDS = new Set(['text', 'textarea']);
+const QUESTION_LIKE = /\?\s*$|^\s*(why|what|how|describe|tell|explain|share|briefly|write|any\s+(message|comments?))/i;
+const MAX_FACTS = 25;
+
+const isTodo = (s: string | undefined) => !s || /\bTODO\b/.test(s);
+
+/** Non-identity profile facts for drafts: education summary, skills, experience and project lines (rule 4: no identity). */
+export function profileFacts(p: Profile): string[] {
+  const facts: string[] = [];
+  const ug = p.education.find((e) => e.level === 'ug' || e.level === 'pg');
+  if (ug?.degree) facts.push(`${ug.degree}${ug.branch ? ` in ${ug.branch}` : ''}, ${ug.endYear >= new Date().getFullYear() ? 'graduating' : 'graduated'} ${ug.endYear}`);
+  for (const s of Object.values(p.summaryByTrack ?? {})) if (!isTodo(s)) facts.push(s);
+  const skills = p.skills.map((s) => s.name).filter((n) => !isTodo(n));
+  if (skills.length) facts.push(`Skills: ${skills.join(', ')}`);
+  for (const x of p.experience) {
+    facts.push(`${x.title} at ${x.company} (${x.start} to ${x.end ?? 'present'}${x.mode ? `, ${x.mode}` : ''})`);
+    for (const b of x.bullets) if (!isTodo(b.text)) facts.push(b.text);
+  }
+  for (const pr of p.projects) {
+    const tech = pr.tech.filter((t) => !isTodo(t));
+    facts.push(`Project ${pr.name}${tech.length ? ` (${tech.join(', ')})` : ''}`);
+    for (const b of pr.bullets) if (!isTodo(b.text)) facts.push(b.text);
+  }
+  for (const c of p.certifications ?? []) facts.push(`Certification: ${c.name}${c.issuer ? ` (${c.issuer})` : ''}`);
+  return facts.filter((f) => !isTodo(f)).slice(0, MAX_FACTS);
+}
+
+export interface AiPlan {
+  input: FillFormInput;
+  classifyIds: Set<string>;
+  draftIds: Set<string>;
+}
+
+function isOpen(type: FieldType | undefined): boolean {
+  return !!type && FIELD_TYPE_SPECS[type].group === 'open';
+}
+
+/** Which fields go to the one AI call. Returns undefined when nothing needs it. */
+export function planAiStep(fields: ScannedField[], decisions: FillDecision[], profile: Profile, jdSummary?: string): AiPlan | undefined {
+  const byId = new Map(fields.map((f) => [f.fieldId, f]));
+  const classify: FillFormInput['fields'] = [];
+  const questions: FillFormInput['questions'] = [];
+  for (const d of decisions) {
+    const f = byId.get(d.fieldId);
+    if (!f || d.status !== 'needs_you' || f.kind === 'file' || f.currentValue.trim()) continue;
+    if (d.fieldType === 'consent_checkbox' || (d.fieldType && FIELD_TYPE_SPECS[d.fieldType].identity)) continue;
+    if (!f.label.trim()) continue;
+
+    if (isOpen(d.fieldType)) {
+      if (TEXT_KINDS.has(f.kind)) questions.push({ fieldId: f.fieldId, label: f.label, ...(f.maxLength ? { maxLength: f.maxLength } : {}) });
+      continue;
+    }
+    const unresolved = !d.fieldType || d.fieldType === 'unknown' || d.fieldType === 'yes_no_generic';
+    if (!unresolved) continue; // known type, just no profile value: the AI cannot help
+    classify.push({
+      fieldId: f.fieldId,
+      label: f.label,
+      ...(f.helperText ? { helperText: f.helperText } : {}),
+      kind: f.kind,
+      ...(f.options?.length ? { options: f.options } : {}),
+    });
+    // Unrecognised free-text questions may be open questions: draft them in the same call, keep the draft
+    // only if the classification agrees.
+    if (TEXT_KINDS.has(f.kind) && (f.kind === 'textarea' || QUESTION_LIKE.test(f.label))) {
+      questions.push({ fieldId: f.fieldId, label: f.label, ...(f.maxLength ? { maxLength: f.maxLength } : {}) });
+    }
+  }
+  if (!classify.length && !questions.length) return undefined;
+  return {
+    input: {
+      fields: classify,
+      allowedTypes: LLM_CLASSIFIABLE_FIELD_TYPES,
+      questions,
+      facts: questions.length ? profileFacts(profile) : [],
+      ...(jdSummary ? { jdSummary } : {}),
+    },
+    classifyIds: new Set(classify.map((c) => c.fieldId)),
+    draftIds: new Set(questions.map((q) => q.fieldId)),
+  };
+}
+
+const pct = (c: number) => c.toFixed(2);
+
+function fillPlaceholders(text: string, company?: string, role?: string): string {
+  return text.replaceAll('{COMPANY}', company?.trim() || 'your organisation').replaceAll('{ROLE}', role?.trim() || 'this role');
+}
+
+export interface ApplyAiOptions {
+  threshold: number;
+  restore: (text: string) => string;
+}
+
+/** Merges the AI answer into the rule decisions. Drafts are always yellow suggestions (the user reviews them). */
+export function applyAiResult(
+  fields: ScannedField[],
+  decisions: FillDecision[],
+  plan: AiPlan,
+  out: FillFormOutput,
+  profile: Profile,
+  opts: ApplyAiOptions,
+): FillDecision[] {
+  const byId = new Map(fields.map((f) => [f.fieldId, f]));
+  const classified = new Map(out.fields.filter((c) => plan.classifyIds.has(c.fieldId)).map((c) => [c.fieldId, c]));
+  const drafts = new Map(out.drafts.filter((d) => plan.draftIds.has(d.fieldId)).map((d) => [d.fieldId, d]));
+
+  return decisions.map((d) => {
+    const f = byId.get(d.fieldId);
+    if (!f || (!classified.has(d.fieldId) && !drafts.has(d.fieldId))) return d;
+    const c = classified.get(d.fieldId);
+    const type = (c?.fieldType as FieldType | undefined) ?? d.fieldType;
+    const draft = drafts.get(d.fieldId);
+
+    // Open questions: use the draft if the AI wrote one.
+    if (isOpen(type) || (!c && draft)) {
+      if (draft && draft.text.trim() && draft.confidence > 0) {
+        const text = fillPlaceholders(opts.restore(draft.text.trim()), out.company, out.role);
+        if (f.maxLength && text.length > f.maxLength) return { ...d, fieldType: type, note: 'AI draft was too long — write this yourself' };
+        return { ...d, fieldType: type, status: 'suggested', value: text, source: 'ai', confidence: draft.confidence, note: `AI draft (${pct(draft.confidence)}) — review before submitting` };
+      }
+      return { ...d, fieldType: type, note: 'Open question — write this yourself' };
+    }
+    if (!c) return d;
+    if (type === 'unknown') return { ...d, fieldType: 'unknown', confidence: c.confidence, note: `AI could not tell what this asks (${pct(c.confidence)})` };
+
+    const confident = c.confidence >= opts.threshold;
+    const profileValue = type ? resolveFromProfile(type, profile, f) : undefined;
+    if (type && profileValue !== undefined) {
+      const formatted = formatValue(type, profileValue, f);
+      if (formatted.ok) {
+        return {
+          ...d,
+          fieldType: type,
+          status: confident && !formatted.suggestion ? 'filled' : 'suggested',
+          value: formatted.value,
+          source: 'ai',
+          confidence: c.confidence,
+          note: `AI ${pct(c.confidence)}: ${type} → from your profile${formatted.suggestion ? ` (${formatted.suggestion})` : ''}`,
+        };
+      }
+    }
+    if (c.option !== undefined && CHOICE_KINDS.has(f.kind) && (f.options ?? []).includes(c.option)) {
+      return {
+        ...d,
+        fieldType: type,
+        status: confident ? 'filled' : 'suggested',
+        value: c.option,
+        source: 'ai',
+        confidence: c.confidence,
+        note: `AI ${pct(c.confidence)}: picked "${c.option}"`,
+      };
+    }
+    return { ...d, fieldType: type, confidence: c.confidence, note: `AI ${pct(c.confidence)}: ${type} — needs your answer` };
+  });
+}

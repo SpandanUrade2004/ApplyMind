@@ -1,11 +1,11 @@
-// Matching (section 8.2). Week 2: step 1 (rules from profile) and step 5 (needs you).
-// Answer bank (step 2–3) arrives in week 4, the batched LLM call (step 4) in week 3.
+// Matching (section 8.2): step 1 (rules from profile) and step 5 (needs you). Step 4 (the batched AI call)
+// lives in aiStep.ts; the answer bank (steps 2–3) arrives in week 4.
 import { classifyField, FIELD_TYPE_SPECS, resolveFromProfile, type FieldType } from './fieldTypes';
 import { cgpaToPercentage, formatValue, percentageToCgpa } from './formatter';
 import type { Profile, ScannedField } from './types';
 
 export type FillStatus = 'filled' | 'suggested' | 'needs_you' | 'skipped';
-export type FillSource = 'profile' | 'none';
+export type FillSource = 'profile' | 'ai' | 'bank' | 'none';
 
 export interface FillDecision {
   fieldId: string;
@@ -15,6 +15,8 @@ export interface FillDecision {
   /** Value to put in the control (already formatted). Present for filled / suggested. */
   value?: string;
   source: FillSource;
+  /** 0–1, for AI (and later answer-bank) results. */
+  confidence?: number;
   /** Plain-words reason shown in the tooltip and side panel. */
   note?: string;
 }

@@ -13,6 +13,7 @@ import { APP_NAME } from '@/lib/constants';
 import { cn } from '@/lib/utils';
 import { ProfilePage } from './pages/ProfilePage';
 import { RequestLogPage } from './pages/RequestLogPage';
+import { AnswerBankPage } from './pages/AnswerBankPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { Placeholder } from './pages/Placeholder';
 
@@ -20,7 +21,7 @@ type Route = 'tracker' | 'answers' | 'profile' | 'resumes' | 'insights' | 'sent'
 
 const NAV: Array<{ id: Route; label: string; icon: ComponentType<{ className?: string }>; page: ComponentType }> = [
   { id: 'tracker', label: 'Tracker', icon: KanbanSquare, page: () => <Placeholder title="Tracker" week={6} /> },
-  { id: 'answers', label: 'Answer bank', icon: BookOpenText, page: () => <Placeholder title="Answer bank" week={6} /> },
+  { id: 'answers', label: 'Answer bank', icon: BookOpenText, page: AnswerBankPage },
   { id: 'profile', label: 'Profile', icon: UserRound, page: ProfilePage },
   { id: 'resumes', label: 'Resumes', icon: FileText, page: () => <Placeholder title="Resumes" week={8} /> },
   { id: 'insights', label: 'Insights', icon: BarChart3, page: () => <Placeholder title="Insights" week={9} /> },

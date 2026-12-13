@@ -1,15 +1,33 @@
-// Provider setup and the Test connection call (section 9.1).
+// Provider setup, runTask and the Test connection call (section 9.1).
 // Only background.ts imports this file. The API key is used only as its provider's auth header.
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createGroq } from '@ai-sdk/groq';
 import { createOpenAI } from '@ai-sdk/openai';
-import { APICallError, generateText, type LanguageModel } from 'ai';
-import { LLM_TIMEOUT_MS, PROVIDER_LABELS } from './constants';
+import { APICallError, generateObject, generateText, NoObjectGeneratedError, type LanguageModel } from 'ai';
+import { LLM_MAX_RETRIES, LLM_TIMEOUT_MS, PROVIDER_LABELS } from './constants';
 import { db } from './db';
 import type { TestConnectionResult } from './messages';
-import type { PromptTaskId, RequestLogEntry, Settings } from './types';
+import type { PromptSpec } from './prompts/types';
+import { assertNoPII, makeRedactor, PIILeakError } from './redact';
+import type { Profile, PromptTaskId, RequestLogEntry, Settings } from './types';
 import { newId } from './utils';
+
+/** OpenRouter: ask only for providers that do not store or train on prompts (zero data retention). */
+function zdrFetch(): typeof fetch {
+  return async (input, init) => {
+    if (init?.body && typeof init.body === 'string') {
+      try {
+        const body = JSON.parse(init.body) as Record<string, unknown>;
+        body.provider = { ...(body.provider as object | undefined), data_collection: 'deny' };
+        init = { ...init, body: JSON.stringify(body) };
+      } catch {
+        // not JSON: send as is
+      }
+    }
+    return fetch(input, init);
+  };
+}
 
 export function getModel(s: Settings): LanguageModel {
   switch (s.provider) {
@@ -25,8 +43,16 @@ export function getModel(s: Settings): LanguageModel {
     case 'groq':
       return createGroq({ apiKey: s.apiKey })(s.model);
     case 'openrouter':
-      return createOpenAI({ apiKey: s.apiKey, baseURL: 'https://openrouter.ai/api/v1' })(s.model);
+      return createOpenAI({
+        apiKey: s.apiKey,
+        baseURL: 'https://openrouter.ai/api/v1',
+        ...(s.zdrOnly ? { fetch: zdrFetch() } : {}),
+      }).chat(s.model);
   }
+}
+
+export function isConfigured(s: Settings): boolean {
+  return s.apiKey.trim() !== '' && s.model.trim() !== '';
 }
 
 /** Abort signal that fires after `ms`; call `clear()` when the request settles. */
@@ -39,6 +65,7 @@ export function timeoutSignal(ms: number = LLM_TIMEOUT_MS): { signal: AbortSigna
 /** Plain-words error for the user (section 20). Never includes the key. */
 export function describeLlmError(err: unknown, s: Pick<Settings, 'provider' | 'model'>): string {
   const name = PROVIDER_LABELS[s.provider];
+  if (err instanceof PIILeakError) return err.message;
   if (APICallError.isInstance(err)) {
     const status = err.statusCode;
     if (status === 401 || status === 403) return `Your API key was rejected by ${name} — check it in Settings.`;
@@ -61,6 +88,84 @@ export function describeLlmError(err: unknown, s: Pick<Settings, 'provider' | 'm
 
 export async function logRequest(entry: Omit<RequestLogEntry, 'id' | 'timestamp'>): Promise<void> {
   await db.requestLog.add({ id: newId(), timestamp: Date.now(), ...entry });
+}
+
+export type TaskResult<O> =
+  | { ok: true; output: O; /** swaps {NAME} back locally */ restore: (text: string) => string }
+  | { ok: false; error: string; reason: 'not_configured' | 'pii' | 'provider' | 'invalid' };
+
+/** Errors worth one retry with the problem appended: the model answered, but not in the right shape. */
+function isShapeError(err: unknown): boolean {
+  return NoObjectGeneratedError.isInstance(err) || (err instanceof Error && /type validation|json/i.test(err.message));
+}
+
+/**
+ * Runs one fixed, versioned prompt (rule 2): redact → assertNoPII → generateObject (temperature 0, 30 s timeout)
+ * → deterministic validation → at most one retry with the problems appended → typed failure for the caller's fallback.
+ * Every attempt is written to requestLog with the redacted prompt exactly as sent.
+ */
+export async function runTask<I, O>(
+  spec: PromptSpec<I, O>,
+  input: I,
+  ctx: { settings: Settings; identity: Profile['identity']; /** tests only */ model?: LanguageModel },
+): Promise<TaskResult<O>> {
+  const { settings, identity } = ctx;
+  if (!isConfigured(settings)) return { ok: false, error: 'AI is not set up (Settings → provider, model, key).', reason: 'not_configured' };
+
+  const redactor = makeRedactor(identity);
+  const basePrompt = redactor.redact(spec.buildPrompt(input));
+  try {
+    assertNoPII(basePrompt, identity);
+  } catch (e) {
+    return { ok: false, error: describeLlmError(e, settings), reason: 'pii' };
+  }
+
+  const model = ctx.model ?? getModel(settings);
+  let prompt = basePrompt;
+  let lastError = '';
+  for (let attempt = 0; attempt <= LLM_MAX_RETRIES; attempt++) {
+    const started = Date.now();
+    const { signal, clear } = timeoutSignal();
+    const log = { provider: settings.provider, model: settings.model, task: spec.id, promptVersion: spec.version, promptText: `${spec.system}\n\n---\n\n${prompt}` };
+    try {
+      const res = await generateObject({
+        model,
+        schema: spec.schema,
+        system: spec.system,
+        prompt,
+        temperature: 0,
+        maxRetries: 0,
+        abortSignal: signal,
+      });
+      const output = res.object as O;
+      const problems = spec.validate?.(input, output) ?? [];
+      await logRequest({
+        ...log,
+        responseText: JSON.stringify(output),
+        durationMs: Date.now() - started,
+        ok: problems.length === 0,
+        ...(problems.length ? { error: problems.join('; ') } : {}),
+      });
+      if (!problems.length) return { ok: true, output, restore: redactor.restore };
+      lastError = problems.join('; ');
+    } catch (err) {
+      const shape = isShapeError(err);
+      const message = shape ? (err as Error).message : describeLlmError(err, settings);
+      await logRequest({
+        ...log,
+        responseText: NoObjectGeneratedError.isInstance(err) ? (err.text ?? '') : '',
+        durationMs: Date.now() - started,
+        ok: false,
+        error: message,
+      });
+      if (!shape) return { ok: false, error: message, reason: 'provider' };
+      lastError = message.slice(0, 500);
+    } finally {
+      clear();
+    }
+    prompt = `${basePrompt}\n\nYour previous answer was not accepted:\n- ${lastError}\nReturn a corrected JSON object in the exact output format.`;
+  }
+  return { ok: false, error: `The AI answer did not pass checks: ${lastError}`, reason: 'invalid' };
 }
 
 const TEST_PROMPT = 'Reply with the single word: ok';

@@ -641,6 +641,11 @@ Record any decision not covered above (date — decision — reason).
 - 2026-12-13 — Dev dependencies `jsdom` (DOM unit tests) and `@playwright/test` (e2e) added; `pnpm test:e2e` builds then runs Playwright.
 - 2026-12-13 — Saved pages are server HTML without the site's JavaScript. `tests/fixtures/prepare.ts` re-creates what that script does on load (Google Forms: removes `disabled`/`aria-disabled` from inputs). E2E on real pages asserts only what must hold everywhere (fill succeeds, nothing submitted, Revert all restores the exact state); value checks live in the synthetic pages and `tests/unit/realPages.test.ts`.
 - 2026-12-13 — Immediate joiners with no `availableFrom`: choice questions get "Immediately"; date fields get today's date as a yellow suggestion.
+- 2026-12-13 — The batched call is its own versioned prompt `fill_form` (task id added) that reuses the `classify_fields` and `draft_open_answers` rules, schemas and validators. One call per frame that has unresolved fields (forms live in one frame on all current sites).
+- 2026-12-13 — Questions with a known type but no profile value (e.g. "How did you hear about us") are not sent to the AI: only the user knows the answer. They stay red, and the answer is learned once the user fills it.
+- 2026-12-13 — `assertNoPII` runs before every call in all builds, not only dev builds: a stopped request is safer than a leak.
+- 2026-12-13 — Until embeddings (week 4), an existing answer is matched by field type + normalized question text. Short answers that contain personal details are not stored.
+- 2026-12-13 — Answer bank page shows a read-only list with delete in week 3 so saved answers can be checked; the full editor stays in week 6.
 
 ---
 
@@ -655,7 +660,9 @@ Claude Code: tick items as they are completed and note anything left over.
   - Done: `scanner.ts` (native + ARIA widgets, shadow DOM, label chain, stable ids), `formatter.ts` (LPA/₹/monthly, notice ranges, dates, option matching, phone, CGPA↔% as suggestion), rule matching in `matcher.ts`, `filler.ts` (native setter + events, ARIA clicks, outlines + tooltips, Revert all), adapters `sites/internshala.ts` and `sites/googleForms.ts`, popup Fill/Revert, side panel Fill/Revert/Disable on this site + per-field list.
   - Fixed after the real pages: example placeholders ("eg. …") no longer act as labels; validation-error labels ignored; pre-selected "Select…" options count as empty; jQuery Chosen/Select2 selects are scanned; number words in options ("One month"); "State/Region", "When do you want to start…", "How long … internship"; Google's "Record <email>…" checkbox is consent; bare "Start date" no longer means availability; identity types never apply to checkboxes; ARIA widgets that do not respond are reported as needs-you.
   - Left over: on the resume editor, school-section fields ("Year of completion", "Board") lack section context; open and unknown questions wait for the LLM step (week 3).
-- [ ] Week 3 — LLM mapping and capture
+- [ ] Week 3 — LLM mapping and capture — code done 2026-12-13 (typecheck clean, 194 unit tests, 5 e2e tests pass; AI calls tested against a mock model). Waiting on: one live fill with your Gemini key on a form with unknown questions, then a check of "What was sent" and "Answer bank".
+  - Done: `redact.ts` (identity values, +91/spaced phones, emails, URLs and profile handles, DOB formats, pincodes, `assertNoPII`, `{COMPANY}` removal), `runTask` (redact → assertNoPII → generateObject at temperature 0 with 30 s timeout → deterministic validation → one retry with the problems appended → typed failure), OpenRouter ZDR, the batched `fill_form` prompt (classify + drafts in one call), `aiStep.ts` (what goes to the AI; values for known types still come from the profile; options must be one of the form's options; drafts always yellow), edit tracker + flush on submit / submit-like click / pagehide / Save answers, answer creation and update (identity never stored; open answers draft-only with company and name removed; locked answers kept), side panel staged status + Accept / Edit / Clear per field + Save answers, read-only Answer bank page.
+  - Left over: application logging and metrics (week 5); model-case suite (week 5).
 - [ ] Week 4 — Answer bank brain
 - [ ] Week 5 — Metrics and MVP gate
 - [ ] Week 6 — Dashboard

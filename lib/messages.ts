@@ -1,7 +1,8 @@
 // Typed message contracts between content script, popup, side panel, dashboard, offscreen and background.
 import { browser } from 'wxt/browser';
+import type { CapturedField } from './answers';
 import type { FillCounts, FillDecision } from './matcher';
-import type { ScannedField } from './types';
+import type { FieldKind, ScannedField } from './types';
 
 export type TestConnectionResult = { ok: true; durationMs: number; reply: string } | { ok: false; error: string };
 
@@ -10,10 +11,21 @@ type Fail = { ok: false; error: string };
 /** One field's outcome after the content script tried to apply its decision. */
 export interface FillReportItem extends FillDecision {
   frame: string;
+  kind?: FieldKind;
+}
+
+/** Company / role named on the form (from the AI call), plus a note if the AI step was skipped or failed. */
+export interface PageContext {
+  company?: string;
+  role?: string;
+  aiNote?: string;
 }
 
 /** What one frame's content script returns from `window.__applymind.fill()`. */
-export type FrameFillResult = { ok: true; url: string; items: FillReportItem[] } | Fail;
+export type FrameFillResult = ({ ok: true; url: string; items: FillReportItem[] } & PageContext) | Fail;
+
+export type EditAction = 'accept' | 'clear' | 'set';
+export type EditResult = { ok: true; value: string } | { ok: false; error: string; missing?: boolean };
 
 /**
  * API the content script exposes on its isolated-world `window`. Background calls it per frame via
@@ -22,10 +34,13 @@ export type FrameFillResult = { ok: true; url: string; items: FillReportItem[] }
 export interface ContentApi {
   fill: () => Promise<FrameFillResult>;
   revert: () => Promise<number>;
+  /** Latest tracked values not yet saved; marks them saved. */
+  snapshot: () => CapturedField[];
+  edit: (fieldId: string, action: EditAction, value?: string) => Promise<EditResult>;
 }
 
 /** Per-tab fill state kept in chrome.storage.session under `fill:<tabId>`. */
-export interface TabFillState {
+export interface TabFillState extends PageContext {
   url: string;
   startedAt: number;
   finishedAt?: number;
@@ -33,15 +48,22 @@ export interface TabFillState {
   counts: FillCounts;
 }
 
+export type SaveAnswersResult = { ok: true; created: number; updated: number; skipped: number } | Fail;
+
 /** Request → response map. Add new messages here only. */
 export interface MessageMap {
   // → background
   ping: { req: Record<string, never>; res: { ok: true; from: 'background' } };
   testConnection: { req: Record<string, never>; res: TestConnectionResult };
   openDashboard: { req: Record<string, never>; res: { ok: true } };
-  fillTab: { req: { tabId?: number }; res: { ok: true; counts: FillCounts } | Fail };
+  fillTab: { req: { tabId?: number }; res: { ok: true; counts: FillCounts; aiNote?: string } | Fail };
   revertTab: { req: { tabId?: number }; res: { ok: true; reverted: number } | Fail };
-  matchFields: { req: { fields: ScannedField[]; url: string }; res: { ok: true; decisions: FillDecision[] } | Fail };
+  matchFields: { req: { fields: ScannedField[]; url: string }; res: ({ ok: true; decisions: FillDecision[] } & PageContext) | Fail };
+  /** From the content script on submit / pagehide. */
+  saveAnswers: { req: { url: string; entries: CapturedField[]; trigger: 'submit' | 'pagehide' | 'button' }; res: SaveAnswersResult };
+  /** From the side panel's Save answers button. */
+  saveAnswersTab: { req: { tabId?: number }; res: SaveAnswersResult };
+  editField: { req: { tabId: number; fieldId: string; action: EditAction; value?: string }; res: EditResult };
   // → offscreen document (section 10)
   embed: { req: { texts: string[] }; res: { ok: true; vectors: number[][] } | Fail };
 }
@@ -66,3 +88,4 @@ export function isMessage(value: unknown): value is Message {
 }
 
 export const fillStateKey = (tabId: number) => `fill:${tabId}`;
+export const stageKey = (tabId: number) => `stage:${tabId}`;

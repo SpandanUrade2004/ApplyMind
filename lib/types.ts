@@ -153,6 +153,7 @@ export interface ResumeVersion {
 export type PromptTaskId =
   | 'classify_fields'
   | 'draft_open_answers'
+  | 'fill_form'
   | 'extract_jd'
   | 'rewrite_bullet'
   | 'parse_resume'

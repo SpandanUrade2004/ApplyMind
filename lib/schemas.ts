@@ -180,6 +180,7 @@ export const resumeVersionSchema = z.object({
 export const promptTaskIdSchema = z.enum([
   'classify_fields',
   'draft_open_answers',
+  'fill_form',
   'extract_jd',
   'rewrite_bullet',
   'parse_resume',

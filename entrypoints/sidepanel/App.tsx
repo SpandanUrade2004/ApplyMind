@@ -1,13 +1,14 @@
-// Side panel (section 8.7). Week 2: Fill, Revert all, per-site disable, staged status and per-field list.
-// Save answers / Pin JD / Tailor resume arrive in weeks 3, 7 and 8.
+// Side panel (section 8.7): Fill, Revert all, Save answers, per-site disable, staged status, and a per-field
+// review list with accept / edit / clear. Pin JD / Tailor resume arrive in weeks 7 and 8.
 import { useCallback, useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
-import { Ban, CheckCircle2, LayoutDashboard, Loader2, Pin, RotateCcw, Save, Wand2 } from 'lucide-react';
+import { Ban, Check, CheckCircle2, LayoutDashboard, Loader2, Pencil, Pin, RotateCcw, Save, Wand2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge } from '@/components/ui/card';
+import { Textarea } from '@/components/ui/form';
 import { APP_NAME } from '@/lib/constants';
 import { summarizeCounts as summary, type FillStatus } from '@/lib/matcher';
-import { fillStateKey, sendMessage, type FillReportItem, type TabFillState } from '@/lib/messages';
+import { fillStateKey, sendMessage, stageKey, type EditAction, type FillReportItem, type TabFillState } from '@/lib/messages';
 import { getSettings, saveSettings } from '@/lib/settings';
 import { siteKey } from '@/lib/sites';
 import { cn } from '@/lib/utils';
@@ -25,6 +26,7 @@ const STATUS_STYLE: Record<FillStatus, string> = {
   filled: 'border-l-green-600',
   skipped: 'border-l-border',
 };
+const EDITABLE_KINDS = /^(text|textarea|email|tel|number|date|select)$/;
 
 export default function App() {
   const [tab, setTab] = useState<{ id: number; url: string } | null>(null);
@@ -32,6 +34,7 @@ export default function App() {
   const [stage, setStage] = useState<string>('Idle');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [siteDisabled, setSiteDisabled] = useState(false);
 
   const loadTab = useCallback(async () => {
@@ -50,8 +53,8 @@ export default function App() {
   useEffect(() => {
     void loadTab();
     const onActivated = () => void loadTab();
-    const onUpdated = (_id: number, info: { status?: string }) => {
-      if (info.status === 'complete') void loadTab();
+    const onUpdated = (_id: number, i: { status?: string }) => {
+      if (i.status === 'complete') void loadTab();
     };
     browser.tabs.onActivated.addListener(onActivated);
     browser.tabs.onUpdated.addListener(onUpdated);
@@ -61,11 +64,25 @@ export default function App() {
     };
   }, [loadTab]);
 
+  // Staged status written by background while it works (section 8.7).
+  useEffect(() => {
+    if (!tab) return;
+    const key = stageKey(tab.id);
+    const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+      if (area !== 'session' || !(key in changes)) return;
+      const v = changes[key]?.newValue;
+      if (typeof v === 'string' && busy) setStage(v);
+    };
+    browser.storage.onChanged.addListener(onChanged);
+    return () => browser.storage.onChanged.removeListener(onChanged);
+  }, [tab, busy]);
+
   async function fill() {
     if (!tab || busy) return;
     setBusy(true);
     setError(null);
-    setStage('Scanning the form and filling from your profile…');
+    setInfo(null);
+    setStage('Scanning the form…');
     try {
       const res = await sendMessage('fillTab', { tabId: tab.id });
       if (!res.ok) {
@@ -74,6 +91,7 @@ export default function App() {
       } else {
         await loadTab();
         setStage(`Done: ${summary(res.counts)}`);
+        if (res.aiNote) setInfo(res.aiNote);
       }
     } catch (e) {
       setError((e as Error).message);
@@ -87,8 +105,25 @@ export default function App() {
     const res = await sendMessage('revertTab', { tabId: tab.id });
     if (res.ok) {
       setState(null);
+      setInfo(null);
       setStage(`Reverted ${res.reverted} fields`);
     } else setError(res.error);
+  }
+
+  async function save() {
+    if (!tab) return;
+    setError(null);
+    const res = await sendMessage('saveAnswersTab', { tabId: tab.id });
+    if (!res.ok) setError(res.error);
+    else if (!res.created && !res.updated) setInfo('Nothing new to save. Answers are also saved when you submit.');
+    else setInfo(`Saved ${res.created} new answer${res.created === 1 ? '' : 's'}, updated ${res.updated}.`);
+  }
+
+  async function edit(item: FillReportItem, action: EditAction, value?: string) {
+    if (!tab) return;
+    const res = await sendMessage('editField', { tabId: tab.id, fieldId: item.fieldId, action, ...(value !== undefined ? { value } : {}) });
+    if (!res.ok) setError(res.error);
+    else await loadTab();
   }
 
   async function toggleSite() {
@@ -116,11 +151,17 @@ export default function App() {
       </header>
 
       <div className="flex items-center gap-2 rounded-md border bg-muted px-3 py-2 text-sm" role="status">
-        {busy ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle2 className="size-4 text-muted-foreground" />}
+        {busy ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <CheckCircle2 className="size-4 shrink-0 text-muted-foreground" />}
         <span>{stage}</span>
       </div>
       {error ? <Alert variant="error">{error}</Alert> : null}
+      {info ? <Alert variant="info">{info}</Alert> : null}
       {siteDisabled ? <Alert variant="warning">ApplyMind is turned off on {tab ? siteKey(tab.url) : 'this site'}.</Alert> : null}
+      {state?.company || state?.role ? (
+        <p className="text-xs text-muted-foreground">
+          Form for {[state.role, state.company].filter(Boolean).join(' at ')}
+        </p>
+      ) : null}
 
       <div className="grid grid-cols-2 gap-2">
         <Button onClick={() => void fill()} disabled={busy || siteDisabled}>
@@ -129,7 +170,7 @@ export default function App() {
         <Button variant="outline" onClick={() => void revert()} disabled={busy}>
           <RotateCcw /> Revert all
         </Button>
-        <Button variant="outline" disabled title="Arrives in week 3">
+        <Button variant="outline" onClick={() => void save()} disabled={busy || !tab}>
           <Save /> Save answers
         </Button>
         <Button variant="outline" disabled title="Arrives in week 7">
@@ -147,7 +188,7 @@ export default function App() {
           </h2>
           <ul className="flex flex-col gap-1.5">
             {g.items.map((item) => (
-              <FieldRow key={item.fieldId} item={item} />
+              <FieldRow key={item.fieldId} item={item} onEdit={(a, v) => void edit(item, a, v)} />
             ))}
           </ul>
         </section>
@@ -158,15 +199,57 @@ export default function App() {
   );
 }
 
-function FieldRow({ item }: { item: FillReportItem }) {
+function sourceText(item: FillReportItem): string {
+  const conf = item.confidence !== undefined ? ` ${item.confidence.toFixed(2)}` : '';
+  return item.source === 'none' ? '' : `${item.source === 'ai' ? 'AI' : item.source}${conf}`;
+}
+
+function FieldRow({ item, onEdit }: { item: FillReportItem; onEdit: (action: EditAction, value?: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(item.value ?? '');
+  const hasValue = item.value !== undefined && item.value !== '';
+  const canType = EDITABLE_KINDS.test(item.kind ?? 'text');
+
   return (
     <li className={cn('rounded-md border border-l-4 px-3 py-2 text-xs', STATUS_STYLE[item.status])}>
       <div className="font-medium">{item.label || '(no label)'}</div>
-      {item.value !== undefined ? <div className="truncate text-foreground">{item.value}</div> : null}
+      {editing ? (
+        <div className="mt-1 flex flex-col gap-1">
+          <Textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={draft.length > 80 ? 5 : 2} className="text-xs" />
+          <div className="flex gap-1">
+            <Button size="sm" onClick={() => { onEdit('set', draft); setEditing(false); }}>
+              <Check /> Put in form
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : hasValue ? (
+        <div className={cn('text-foreground', (item.value?.length ?? 0) > 80 ? 'whitespace-pre-wrap' : 'truncate')}>{item.value}</div>
+      ) : null}
       <div className="text-muted-foreground">
-        {item.fieldType ? `${item.fieldType} · ` : ''}
-        {item.note ?? item.source}
+        {[item.fieldType, sourceText(item), item.note].filter(Boolean).join(' · ')}
       </div>
+      {!editing && item.status !== 'skipped' ? (
+        <div className="mt-1 flex gap-1">
+          {item.status === 'suggested' ? (
+            <Button size="sm" variant="outline" onClick={() => onEdit('accept')} title="Keep this value">
+              <Check /> Accept
+            </Button>
+          ) : null}
+          {canType ? (
+            <Button size="sm" variant="ghost" onClick={() => { setDraft(item.value ?? ''); setEditing(true); }} title="Change the value">
+              <Pencil /> Edit
+            </Button>
+          ) : null}
+          {hasValue ? (
+            <Button size="sm" variant="ghost" onClick={() => onEdit('clear')} title="Undo this field">
+              <X /> Clear
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
     </li>
   );
 }

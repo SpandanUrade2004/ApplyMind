@@ -262,21 +262,32 @@ export class Filler {
     c.setAttribute(STATUS_ATTR, status);
   }
 
+  private async restore(p: Prior): Promise<void> {
+    try {
+      await p.restoreValue?.();
+    } catch {
+      // keep going: one broken widget must not block the rest
+    }
+    p.container.style.outline = p.style.outline;
+    p.container.style.outlineOffset = p.style.outlineOffset;
+    if (p.style.title === null) p.container.removeAttribute('title');
+    else p.container.setAttribute('title', p.style.title);
+    p.container.removeAttribute(STATUS_ATTR);
+  }
+
+  /** Restores one field (value and outline) to how it was before ApplyMind touched it. */
+  async revertOne(fieldId: string): Promise<boolean> {
+    const p = this.priors.get(fieldId);
+    if (!p) return false;
+    await this.restore(p);
+    this.priors.delete(fieldId);
+    return true;
+  }
+
   /** Restores every field and outline touched since the last revert. Returns how many fields were restored. */
   async revertAll(): Promise<number> {
     const entries = [...this.priors.values()].reverse();
-    for (const p of entries) {
-      try {
-        await p.restoreValue?.();
-      } catch {
-        // keep going: one broken widget must not block the rest
-      }
-      p.container.style.outline = p.style.outline;
-      p.container.style.outlineOffset = p.style.outlineOffset;
-      if (p.style.title === null) p.container.removeAttribute('title');
-      else p.container.setAttribute('title', p.style.title);
-      p.container.removeAttribute(STATUS_ATTR);
-    }
+    for (const p of entries) await this.restore(p);
     const n = entries.length;
     this.priors.clear();
     return n;
