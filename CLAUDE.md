@@ -639,7 +639,7 @@ Record any decision not covered above (date — decision — reason).
 
 Claude Code: tick items as they are completed and note anything left over.
 
-- [ ] Week 1 — Foundation — code done 2026-12-13 (typecheck clean, 87 unit tests pass, `pnpm build` OK). Waiting on the manual check: load `.output/chrome-mv3` unpacked in Chrome, import `data/profile.local.json`, and run Test connection with a Gemini key.
+- [x] Week 1 — Foundation — done 2026-12-13 (typecheck clean, 87 unit tests pass, `pnpm build` OK; user confirmed the extension loads unpacked and Test connection succeeds with a Gemini key).
   - Done: WXT scaffold, all six entrypoints, Dexie schema (6 tables), Zod schemas, typed messages, Settings page + Test connection, "What was sent" page, Profile import/edit with TODO warning, full field-type taxonomy with rules + profile resolvers, `classify_fields` and `draft_open_answers` prompt specs.
   - Left over: Settings Export/Import/Clear (week 6); form editors for experience/projects (week 6).
 - [ ] Week 2 — Basic autofill (SITE_1, SITE_2)
