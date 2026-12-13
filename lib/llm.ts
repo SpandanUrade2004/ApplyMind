@@ -80,8 +80,21 @@ export function timeoutSignal(ms: number = LLM_TIMEOUT_MS): { signal: AbortSigna
   return { signal: controller.signal, clear: () => clearTimeout(timer) };
 }
 
+/** Technical detail for the "What was sent" log: error name, HTTP status, message and response body. No key. */
+export function rawError(err: unknown): string {
+  const e = err as { name?: string; statusCode?: number; message?: string; responseBody?: string; cause?: unknown };
+  const cause = e?.cause instanceof Error ? ` (cause: ${e.cause.name}: ${e.cause.message})` : '';
+  const parts = [
+    e?.name ?? typeof err,
+    e?.statusCode !== undefined ? `HTTP ${e.statusCode}` : '',
+    (e?.message ?? String(err)) + cause,
+    e?.responseBody ? `body: ${e.responseBody}` : '',
+  ].filter(Boolean);
+  return parts.join(' | ').replace(/([?&]key=)[^&\s"]+/gi, '$1…').slice(0, 1500);
+}
+
 /** Plain-words error for the user (section 20). Never includes the key. */
-export function describeLlmError(err: unknown, s: Pick<Settings, 'provider' | 'model'>): string {
+export function describeLlmError(err: unknown, s: Pick<Settings, 'provider' | 'model'>, opts: { timedOut?: boolean } = {}): string {
   const name = PROVIDER_LABELS[s.provider];
   if (err instanceof PIILeakError) return err.message;
   if (APICallError.isInstance(err)) {
@@ -99,10 +112,11 @@ export function describeLlmError(err: unknown, s: Pick<Settings, 'provider' | 'm
     if (status && status >= 500) return `${name} had a server error (${status}). Try again shortly.`;
   }
   const msg = err instanceof Error ? err.message : String(err);
-  if (/timeout|aborted/i.test(msg)) {
+  if (opts.timedOut) {
     return `${name} did not answer within ${LLM_TIMEOUT_MS / 1000} seconds, so unknown questions were left for you. A faster model (a "Flash" or "Lite" one) usually answers in a few seconds.`;
   }
   if (/failed to fetch|network/i.test(msg)) return `Could not reach ${name}. Check your internet connection.`;
+  if (/abort/i.test(msg)) return `The request to ${name} was cancelled before it finished (${msg.slice(0, 120)}).`;
   return `${name} request failed: ${msg.slice(0, 200)}`;
 }
 
@@ -172,13 +186,13 @@ export async function runTask<I, O>(
       lastError = problems.join('; ');
     } catch (err) {
       const shape = isShapeError(err);
-      const message = shape ? (err as Error).message : describeLlmError(err, settings);
+      const message = shape ? (err as Error).message : describeLlmError(err, settings, { timedOut: signal.aborted });
       await logRequest({
         ...log,
         responseText: NoObjectGeneratedError.isInstance(err) ? (err.text ?? '') : '',
         durationMs: Date.now() - started,
         ok: false,
-        error: message,
+        error: `${message}\n[${rawError(err)}]${providerOptions ? `\n[options: ${JSON.stringify(providerOptions)}]` : ''}`,
       });
       if (providerOptions && isThinkingRejection(err)) {
         providerOptions = undefined; // this model does not take the speed setting: try once without it
@@ -223,9 +237,10 @@ export async function testConnection(s: Settings): Promise<TestConnectionResult>
     await logRequest({ ...base, responseText: res.text, durationMs, ok: true });
     return { ok: true, durationMs, reply: res.text.trim().slice(0, 50) };
   } catch (err) {
-    const error = describeLlmError(err, s);
-    await logRequest({ ...base, responseText: '', durationMs: Date.now() - started, ok: false, error });
-    return { ok: false, error };
+    const durationMs = Date.now() - started;
+    const error = describeLlmError(err, s, { timedOut: signal.aborted });
+    await logRequest({ ...base, responseText: '', durationMs, ok: false, error: `${error}\n[${rawError(err)}]` });
+    return { ok: false, error: `${error} (after ${(durationMs / 1000).toFixed(1)} s)` };
   } finally {
     clear();
   }

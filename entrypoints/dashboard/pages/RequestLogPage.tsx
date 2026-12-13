@@ -29,7 +29,7 @@ export function RequestLogPage() {
                 )}
               </summary>
               <div className="grid gap-3 border-t p-3 text-xs">
-                {e.error ? <p className="text-red-700">{e.error}</p> : null}
+                {e.error ? <p className="whitespace-pre-wrap break-words text-red-700">{e.error}</p> : null}
                 <div>
                   <div className="mb-1 font-medium">Prompt (v{e.promptVersion})</div>
                   <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-muted p-2">{e.promptText}</pre>
