@@ -255,3 +255,29 @@ describe('degreeFact', () => {
     expect(degreeFact({ ...ug, endYear: 2027 }, new Date('2026-12-13'))).toBe('B.Tech in CSE student, graduating in 2027');
   });
 });
+
+describe('drafts survive a vague classification', () => {
+  const fields = [
+    f('d1', 'Tell us about a project you are proud of', 'textarea'),
+    f('d2', 'Anything else you would like us to know?', 'textarea'),
+    f('d3', 'Where did you hear about this role?', 'text'),
+  ];
+  const decisions = matchByRules(fields, profile);
+  const plan = planAiStep(fields, decisions, profile)!;
+  const opts = { threshold: 0.8, restore: (t: string) => t };
+  const out: FillFormOutput = {
+    fields: plan.input.fields.map((x) =>
+      x.fieldId === 'd3' ? { fieldId: x.fieldId, fieldType: 'how_heard', confidence: 0.9 } : { fieldId: x.fieldId, fieldType: 'unknown', confidence: 0.3 },
+    ),
+    drafts: plan.input.questions.map((q) => ({ fieldId: q.fieldId, text: `Draft for ${q.fieldId}`, usedFacts: [], confidence: 0.6 })),
+  };
+  const merged = new Map(applyAiResult(fields, decisions, plan, out, profile, opts).map((d) => [d.fieldId, d]));
+
+  it('keeps a written draft when the question was classed unknown', () => {
+    for (const id of ['d1', 'd2']) expect(merged.get(id)).toMatchObject({ status: 'suggested', source: 'ai', value: `Draft for ${id}` });
+  });
+
+  it('never drafts what only the user knows', () => {
+    expect(merged.get('d3')?.status).toBe('needs_you');
+  });
+});

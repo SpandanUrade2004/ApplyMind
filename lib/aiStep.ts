@@ -134,17 +134,28 @@ export function applyAiResult(
     const type = (c?.fieldType as FieldType | undefined) ?? d.fieldType;
     const draft = drafts.get(d.fieldId);
 
+    const useDraft = (): FillDecision | undefined => {
+      if (!draft || !draft.text.trim() || draft.confidence <= 0 || !TEXT_KINDS.has(f.kind)) return undefined;
+      const text = fillPlaceholders(opts.restore(draft.text.trim()), out.company, out.role);
+      if (f.maxLength && text.length > f.maxLength) return undefined;
+      return {
+        ...d,
+        fieldType: type && type !== 'unknown' ? type : (d.fieldType ?? 'other_open'),
+        status: 'suggested',
+        value: text,
+        source: 'ai',
+        confidence: draft.confidence,
+        note: `AI draft (${pct(draft.confidence)}) — review before submitting`,
+      };
+    };
+
     // Open questions: use the draft if the AI wrote one.
-    if (isOpen(type) || (!c && draft)) {
-      if (draft && draft.text.trim() && draft.confidence > 0) {
-        const text = fillPlaceholders(opts.restore(draft.text.trim()), out.company, out.role);
-        if (f.maxLength && text.length > f.maxLength) return { ...d, fieldType: type, note: 'AI draft was too long — write this yourself' };
-        return { ...d, fieldType: type, status: 'suggested', value: text, source: 'ai', confidence: draft.confidence, note: `AI draft (${pct(draft.confidence)}) — review before submitting` };
-      }
-      return { ...d, fieldType: type, note: 'Open question — write this yourself' };
+    if (isOpen(type) || !c) {
+      return useDraft() ?? { ...d, fieldType: type, note: 'Open question — write this yourself' };
     }
-    if (!c) return d;
-    if (type === 'unknown') return { ...d, fieldType: 'unknown', confidence: c.confidence, note: `AI could not tell what this asks (${pct(c.confidence)})` };
+    if (type === 'unknown') {
+      return useDraft() ?? { ...d, fieldType: 'unknown', confidence: c.confidence, note: `AI could not tell what this asks (${pct(c.confidence)})` };
+    }
 
     const confident = c.confidence >= opts.threshold;
     const profileValue = type ? resolveFromProfile(type, profile, f) : undefined;
@@ -173,6 +184,7 @@ export function applyAiResult(
         note: `AI ${pct(c.confidence)}: picked "${c.option}"`,
       };
     }
+    // A known type with no profile value (salary, how you heard…): only the user knows, so no draft is used.
     return { ...d, fieldType: type, confidence: c.confidence, note: `AI ${pct(c.confidence)}: ${type} — needs your answer` };
   });
 }

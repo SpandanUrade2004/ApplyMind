@@ -77,7 +77,9 @@ export const draftOpenAnswersPrompt: PromptSpec<DraftOpenAnswersInput, DraftOpen
   validate: (input, output) => {
     const problems: string[] = [];
     const byId = new Map(input.questions.map((q) => [q.fieldId, q]));
-    const facts = new Set(input.facts);
+    // Compare facts loosely (case, spacing, trailing punctuation): the check is about invented facts, not formatting.
+    const norm = (x: string) => x.toLowerCase().replace(/\s+/g, ' ').replace(/[.;,\s]+$/, '').trim();
+    const facts = new Set(input.facts.map(norm));
     for (const d of output.drafts) {
       const q = byId.get(d.fieldId);
       if (!q) {
@@ -87,7 +89,7 @@ export const draftOpenAnswersPrompt: PromptSpec<DraftOpenAnswersInput, DraftOpen
       if (q.maxLength && d.text.length > q.maxLength) {
         problems.push(`text for ${d.fieldId} is ${d.text.length} characters; the limit is ${q.maxLength}`);
       }
-      const unknownFacts = d.usedFacts.filter((f) => !facts.has(f));
+      const unknownFacts = d.usedFacts.filter((f) => !facts.has(norm(f)));
       if (unknownFacts.length) problems.push(`usedFacts for ${d.fieldId} must be copied exactly from the fact list`);
     }
     const missing = input.questions.filter((q) => !output.drafts.some((d) => d.fieldId === q.fieldId));
