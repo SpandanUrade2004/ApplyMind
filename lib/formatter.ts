@@ -70,16 +70,24 @@ function fitNotice(days: number, f: ScannedField): FormatResult {
 // ---------- dates ----------
 
 /** YYYY-MM-DD → the field's format: native date input, else the pattern named in label/placeholder. */
-export function fitDate(iso: string, f: ScannedField): FormatResult {
+export function fitDate(raw: string, f: ScannedField): FormatResult {
+  let iso = raw;
+  let suggestion: string | undefined;
+  if (/^immediate(ly)?$/i.test(raw.trim())) {
+    const d = new Date();
+    iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    suggestion = "You're an immediate joiner, so today's date was used — check it";
+  }
   const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return { ok: false, reason: `Date "${iso}" is not YYYY-MM-DD` };
   const [, y, mo, d] = m as unknown as [string, string, string, string];
-  if (f.kind === 'date') return { ok: true, value: iso };
+  const s = suggestion ? { suggestion } : {};
+  if (f.kind === 'date') return { ok: true, value: iso, ...s };
   const h = hint(f).replace(/\s+/g, '');
   const sep = h.match(/(dd|mm|yyyy)([/.-])(dd|mm|yyyy)/)?.[2] ?? '/';
-  if (/yyyy[/.-]mm[/.-]dd/.test(h)) return { ok: true, value: [y, mo, d].join(sep) };
-  if (/mm[/.-]dd[/.-]yyyy/.test(h)) return { ok: true, value: [mo, d, y].join(sep) };
-  return { ok: true, value: [d, mo, y].join(sep) }; // India default DD/MM/YYYY
+  if (/yyyy[/.-]mm[/.-]dd/.test(h)) return { ok: true, value: [y, mo, d].join(sep), ...s };
+  if (/mm[/.-]dd[/.-]yyyy/.test(h)) return { ok: true, value: [mo, d, y].join(sep), ...s };
+  return { ok: true, value: [d, mo, y].join(sep), ...s }; // India default DD/MM/YYYY
 }
 
 // ---------- choices ----------
@@ -109,8 +117,20 @@ function convert(n: number, from: Unit, to: Unit): number | undefined {
 }
 
 /** "0-15 days", "15 to 30 days", "Less than 1 month", "More than 3 months", "5+ LPA", "Immediate". */
+const NUMBER_WORDS: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
+  fifteen: 15, thirty: 30, sixty: 60, ninety: 90,
+};
+
+/** "One month" → "1 month", "a week" → "1 week". */
+function digitsForWords(s: string): string {
+  return s
+    .replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|thirty|sixty|ninety)\b/g, (w) => String(NUMBER_WORDS[w]))
+    .replace(/\ban?\s+(day|week|month|year)\b/g, '1 $1');
+}
+
 export function parseRange(option: string): Range | undefined {
-  const s = option.toLowerCase().replace(/,/g, '');
+  const s = digitsForWords(option.toLowerCase().replace(/,/g, ''));
   const unit = unitOf(s);
   if (/\bimmediate(ly)?\b/.test(s) && !/\d/.test(s)) return { min: 0, max: 0, unit: unit === 'none' ? 'days' : unit };
   let m = s.match(/(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?)/);
@@ -206,6 +226,7 @@ function candidatesFor(type: FieldType, value: string): string[] {
   const out = [value];
   if (type === 'notice_period' && parseNumber(value) === 0) out.push('Immediate', 'Immediately', 'Immediate joiner', '0 days', '0');
   if (type === 'gender') out.push(value.charAt(0));
+  if (type === 'available_from' && /^immediate(ly)?$/i.test(value)) out.push('Immediately', 'Immediate', 'Right away', 'ASAP', 'As soon as possible');
   if (type === 'degree') out.push(value.replace(/\./g, ''), value.replace(/\./g, '').replace(/\s+/g, ''));
   return out;
 }

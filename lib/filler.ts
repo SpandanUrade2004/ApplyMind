@@ -106,7 +106,7 @@ async function pickAriaOption(h: FieldHandle, text: string): Promise<boolean> {
   if (!opt) return false;
   realClick(opt);
   await wait(150);
-  return true;
+  return opt.getAttribute('aria-selected') === 'true' || currentValueOf(h) === text;
 }
 
 export class Filler {
@@ -208,6 +208,7 @@ export class Filler {
           if (!choice) return { ok: false, error: `Option "${value}" not found` };
           if (h.aria) {
             if (!isAriaOn(choice.el)) realClick(choice.el);
+            if (!isAriaOn(choice.el)) return { ok: false, error: 'The widget did not respond — pick this yourself' };
           } else if (!(choice.el as HTMLInputElement).checked) choice.el.click();
           return { ok: true };
         }
@@ -215,15 +216,16 @@ export class Filler {
           if (h.multi) {
             const wanted = new Set(value.split(/\s*,\s*/));
             for (const c of h.choices ?? []) {
-              const on = h.aria ? isAriaOn(c.el) : (c.el as HTMLInputElement).checked;
-              if (on !== wanted.has(c.text)) (h.aria ? realClick(c.el) : c.el.click());
+              const on = () => (h.aria ? isAriaOn(c.el) : (c.el as HTMLInputElement).checked);
+              if (on() !== wanted.has(c.text)) (h.aria ? realClick(c.el) : c.el.click());
+              if (on() !== wanted.has(c.text)) return { ok: false, error: 'The widget did not respond — pick this yourself' };
             }
             return { ok: true };
           }
           const want = value === 'true';
-          const on = h.aria ? isAriaOn(el) : (el as HTMLInputElement).checked;
-          if (on !== want) (h.aria ? realClick(el) : el.click());
-          return { ok: true };
+          const on = () => (h.aria ? isAriaOn(el) : (el as HTMLInputElement).checked);
+          if (on() !== want) (h.aria ? realClick(el) : el.click());
+          return on() === want ? { ok: true } : { ok: false, error: 'The widget did not respond — pick this yourself' };
         }
         case 'combobox':
           if (h.aria) return (await pickAriaOption(h, value)) ? { ok: true } : { ok: false, error: `Option "${value}" not found` };
@@ -232,6 +234,8 @@ export class Filler {
           const choice = h.choices?.find((c) => c.text === value);
           if (!choice?.value) return { ok: false, error: `Option "${value}" not found` };
           setNativeValue(el as HTMLSelectElement, choice.value);
+          // jQuery Chosen redraws its widget on this event (jQuery handles native events of any name).
+          el.dispatchEvent(new Event('chosen:updated', { bubbles: true }));
           return { ok: true };
         }
       }

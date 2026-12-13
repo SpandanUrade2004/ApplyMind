@@ -3,6 +3,7 @@
 import { test as base, chromium, type BrowserContext, type Page, type Worker } from '@playwright/test';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { prepareFixtureHtml } from '../fixtures/prepare';
 
 export const EXTENSION_PATH = path.resolve('.output/chrome-mv3');
 
@@ -62,9 +63,20 @@ export async function importExampleProfile(extPage: Page): Promise<void> {
 }
 
 /** Opens a fixture at its site URL; all other requests are aborted. */
-export async function openFixture(context: BrowserContext, url: string, file: string): Promise<Page> {
-  const html = readFileSync(file, 'utf8');
+export async function openFixture(context: BrowserContext, site: string, url: string, file: string): Promise<Page> {
+  const html = prepareFixtureHtml(site, readFileSync(file, 'utf8'));
   const page = await context.newPage();
+  // Record any submission attempt on every page, real or synthetic (rule 1: never auto-submit).
+  await page.addInitScript(() => {
+    const w = window as unknown as { __submitted?: boolean };
+    w.__submitted = false;
+    document.addEventListener('submit', () => (w.__submitted = true), true);
+    const mark = () => {
+      w.__submitted = true;
+    };
+    HTMLFormElement.prototype.submit = mark;
+    HTMLFormElement.prototype.requestSubmit = mark;
+  });
   await page.route('**/*', (route) =>
     route.request().url() === url ? route.fulfill({ status: 200, contentType: 'text/html', body: html }) : route.abort(),
   );

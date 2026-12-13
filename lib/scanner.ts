@@ -163,18 +163,39 @@ function humanizeName(name: string | null): string {
   return tidy(name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\-[\].]+/g, ' '));
 }
 
+/** Validation-message labels (`<label for=x class="form-error">`) are not the field's label. */
+function isErrorLabel(l: Element): boolean {
+  return /(^|[-_])error$/i.test(l.id) || /\b(form-error|error|help-block|invalid-feedback)\b/i.test(l.className.toString());
+}
+
 function nativeLabel(el: Element): string {
   const labels = (el as HTMLInputElement).labels;
-  if (labels && labels.length) return tidy(Array.from(labels).map((l) => cleanText(l)).join(' '));
+  if (labels && labels.length) {
+    return tidy(
+      Array.from(labels)
+        .filter((l) => !isErrorLabel(l))
+        .map((l) => cleanText(l))
+        .join(' '),
+    );
+  }
   return '';
 }
+
+/** Placeholders like "eg. I am available in Pune…" are examples, not labels. */
+const EXAMPLE_PLACEHOLDER = /^\s*(e\.?\s?g\.?|for\s+example|example)\b[\s:.,-]*/i;
+
+function labelPlaceholder(el: Element): string {
+  const p = tidy(el.getAttribute('placeholder') ?? '');
+  return EXAMPLE_PLACEHOLDER.test(p) ? '' : p;
+}
+
 
 function genericLabel(el: Element): string {
   return (
     nativeLabel(el) ||
     textOfIds(el, 'aria-labelledby') ||
     tidy(el.getAttribute('aria-label') ?? '') ||
-    tidy(el.getAttribute('placeholder') ?? '') ||
+    labelPlaceholder(el) ||
     tidy(el.getAttribute('title') ?? '') ||
     precedingText(el) ||
     humanizeName(el.getAttribute('name'))
@@ -216,6 +237,18 @@ function commonAncestor(els: Element[]): HTMLElement {
 
 // ---------- values ----------
 
+/** "Select…", "Choose", "--", disabled or empty-valued options are prompts, not answers. */
+export function isPlaceholderOption(o: HTMLOptionElement): boolean {
+  return o.value === '' || o.disabled || /^\s*(select|choose|please\s+select|--|—)/i.test(o.text);
+}
+
+/** jQuery Chosen / Select2 hide the real <select> and show their own widget right after it. */
+function enhancedSelectWidget(sel: HTMLSelectElement): HTMLElement | undefined {
+  const next = sel.nextElementSibling;
+  if (next instanceof HTMLElement && /\b(chosen-container|select2-container|select2)\b/.test(next.className.toString())) return next;
+  return undefined;
+}
+
 function kindOfInput(input: HTMLInputElement): FieldKind {
   switch (input.type) {
     case 'email':
@@ -256,7 +289,7 @@ export function currentValueOf(h: FieldHandle): string {
   }
   if (el instanceof HTMLSelectElement) {
     const opt = el.selectedOptions[0];
-    return opt && opt.value !== '' ? tidy(opt.text) : '';
+    return opt && !isPlaceholderOption(opt) ? tidy(opt.text) : '';
   }
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return el.value;
   if (el.isContentEditable || el.getAttribute('contenteditable') !== null) return tidy(el.textContent ?? '');
@@ -278,6 +311,7 @@ export function scan(root: Document = document, adapter?: SiteAdapter): ScanResu
     const { text, required } = stripRequiredMarker(raw);
     return {
       label: text.slice(0, LABEL_MAX),
+      // Example placeholders ("eg. … relocate …") are deliberately not helper text: rules would match their words.
       helperText: d?.helperText || textOfIds(el, 'aria-describedby') || undefined,
       required: required || d?.required === true,
     };
@@ -330,7 +364,11 @@ export function scan(root: Document = document, adapter?: SiteAdapter): ScanResu
       if (el instanceof HTMLInputElement && SKIP_INPUT_TYPES.has(el.type)) continue;
       if (isDisabled(el) || (el as HTMLInputElement).readOnly) continue;
       const isCheckbox = el instanceof HTMLInputElement && el.type === 'checkbox';
-      const visible = isVisible(el) || (isCheckbox && (el as HTMLInputElement).labels?.[0] !== undefined && isVisible((el as HTMLInputElement).labels![0]!));
+      const widget = el instanceof HTMLSelectElement ? enhancedSelectWidget(el) : undefined;
+      const visible =
+        isVisible(el) ||
+        (widget !== undefined && isVisible(widget)) ||
+        (isCheckbox && (el as HTMLInputElement).labels?.[0] !== undefined && isVisible((el as HTMLInputElement).labels![0]!));
       if (!visible) continue;
       const kind: FieldKind =
         el instanceof HTMLSelectElement ? 'select' : el instanceof HTMLTextAreaElement ? 'textarea' : kindOfInput(el);
@@ -338,7 +376,7 @@ export function scan(root: Document = document, adapter?: SiteAdapter): ScanResu
       const choices =
         el instanceof HTMLSelectElement
           ? Array.from(el.options)
-              .filter((o) => o.value !== '' && !o.disabled)
+              .filter((o) => !isPlaceholderOption(o))
               .map((o) => ({ text: tidy(o.text), el: o as HTMLElement, value: o.value }))
           : undefined;
       const extra: Partial<ScannedField> = {};
@@ -349,7 +387,7 @@ export function scan(root: Document = document, adapter?: SiteAdapter): ScanResu
       }
       if (el instanceof HTMLInputElement && el.pattern) extra.pattern = el.pattern;
       add(
-        { kind, el, container: el, aria: false, ...(choices ? { choices } : {}) },
+        { kind, el, container: widget ?? el, aria: false, ...(choices ? { choices } : {}) },
         { ...meta, required: meta.required || el.required || el.getAttribute('aria-required') === 'true' },
         extra,
       );

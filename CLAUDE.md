@@ -639,6 +639,8 @@ Record any decision not covered above (date — decision — reason).
 - 2026-12-13 — Free-text fields with no unit hint get "6 LPA" for CTC and "Immediate" for a 0-day notice period; number inputs get bare numbers.
 - 2026-12-13 — Fixtures: `synthetic-*.html` (hand-written copies of each site's widget structure) are committed; real saved pages go in as `*.local.html`, gitignored because they can contain personal details. E2E serves them at the real site URL via `page.route` with all other requests blocked.
 - 2026-12-13 — Dev dependencies `jsdom` (DOM unit tests) and `@playwright/test` (e2e) added; `pnpm test:e2e` builds then runs Playwright.
+- 2026-12-13 — Saved pages are server HTML without the site's JavaScript. `tests/fixtures/prepare.ts` re-creates what that script does on load (Google Forms: removes `disabled`/`aria-disabled` from inputs). E2E on real pages asserts only what must hold everywhere (fill succeeds, nothing submitted, Revert all restores the exact state); value checks live in the synthetic pages and `tests/unit/realPages.test.ts`.
+- 2026-12-13 — Immediate joiners with no `availableFrom`: choice questions get "Immediately"; date fields get today's date as a yellow suggestion.
 
 ---
 
@@ -649,9 +651,10 @@ Claude Code: tick items as they are completed and note anything left over.
 - [x] Week 1 — Foundation — done 2026-12-13 (typecheck clean, 87 unit tests pass, `pnpm build` OK; user confirmed the extension loads unpacked and Test connection succeeds with a Gemini key).
   - Done: WXT scaffold, all six entrypoints, Dexie schema (6 tables), Zod schemas, typed messages, Settings page + Test connection, "What was sent" page, Profile import/edit with TODO warning, full field-type taxonomy with rules + profile resolvers, `classify_fields` and `draft_open_answers` prompt specs.
   - Left over: Settings Export/Import/Clear (week 6); form editors for experience/projects (week 6).
-- [ ] Week 2 — Basic autofill (SITE_1, SITE_2) — code done 2026-12-13 (typecheck clean, 131 unit tests, 2 e2e tests pass in Chromium with the built extension, on synthetic fixtures). Waiting on: real saved pages from Internshala and Google Forms (`tests/fixtures/<site>/*.local.html`) and a manual fill on each live site.
+- [ ] Week 2 — Basic autofill (SITE_1, SITE_2) — code done 2026-12-13 (typecheck clean, 145 unit tests, 5 e2e tests pass in Chromium with the built extension: 2 synthetic pages + 3 real saved pages — a Google Form, an Internshala easy-apply form and the Internshala resume editor). Waiting on: one live fill on each site to confirm Google's choice buttons respond to clicks (the saved copy has no Google JavaScript, so they are untested on real markup).
   - Done: `scanner.ts` (native + ARIA widgets, shadow DOM, label chain, stable ids), `formatter.ts` (LPA/₹/monthly, notice ranges, dates, option matching, phone, CGPA↔% as suggestion), rule matching in `matcher.ts`, `filler.ts` (native setter + events, ARIA clicks, outlines + tooltips, Revert all), adapters `sites/internshala.ts` and `sites/googleForms.ts`, popup Fill/Revert, side panel Fill/Revert/Disable on this site + per-field list.
-  - Left over: adapter selectors for Internshala are best-effort until checked against real pages.
+  - Fixed after the real pages: example placeholders ("eg. …") no longer act as labels; validation-error labels ignored; pre-selected "Select…" options count as empty; jQuery Chosen/Select2 selects are scanned; number words in options ("One month"); "State/Region", "When do you want to start…", "How long … internship"; Google's "Record <email>…" checkbox is consent; bare "Start date" no longer means availability; identity types never apply to checkboxes; ARIA widgets that do not respond are reported as needs-you.
+  - Left over: on the resume editor, school-section fields ("Year of completion", "Board") lack section context; open and unknown questions wait for the LLM step (week 3).
 - [ ] Week 3 — LLM mapping and capture
 - [ ] Week 4 — Answer bank brain
 - [ ] Week 5 — Metrics and MVP gate

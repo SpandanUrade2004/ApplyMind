@@ -249,7 +249,7 @@ const SPECS: FieldTypeSpec[] = [
   spec({
     type: 'state',
     answerType: 'fixed',
-    labelPatterns: [/^\s*(home\s*|your\s*)?state\s*$/i, /\bstate\s*\/\s*(province|ut|union\s*territory)\b/i, /\b(home|residential)\s*state\b/i],
+    labelPatterns: [/^\s*(home\s*|your\s*)?state\s*$/i, /\bstate\s*\/\s*(province|region|ut|union\s*territory)\b/i, /\b(home|residential)\s*state\b/i],
     fromProfile: (p) => v(p.identity.state),
   }),
   spec({
@@ -434,17 +434,23 @@ const SPECS: FieldTypeSpec[] = [
     answerType: 'semi_fixed',
     labelPatterns: [
       /\b(available|availability)\s*(from|to\s*start|date)\b/i,
-      /\b(earliest\s*)?start\s*date\b/i,
+      /\b(earliest|preferred|expected|possible|available)\s*start\s*date\b/i,
       /\bwhen\s*can\s*you\s*(start|join)\b/i,
+      /\bwhen\s*(do|would|will)\s*you\s*(want|like|wish|be\s*able)\s*to\s*(start|join)\b/i,
       /\bearliest\s*(possible\s*)?(start|joining)\b/i,
       /\bdate\s*of\s*joining\b/i,
     ],
-    fromProfile: (p) => v(p.screeningDefaults.availableFrom),
+    // Immediate joiners with no date: choice fields pick "Immediately"; date fields get today (as a suggestion).
+    fromProfile: (p) => v(p.screeningDefaults.availableFrom) ?? (p.screeningDefaults.immediateJoiner ? 'Immediately' : undefined),
   }),
   spec({
     type: 'internship_duration',
     answerType: 'semi_fixed',
-    labelPatterns: [/\b(internship\s*)?duration\b/i, /\bhow\s*many\s*months\b.*\b(intern|available)/i],
+    labelPatterns: [
+      /\b(internship\s*)?duration\b/i,
+      /\bhow\s*many\s*months\b.*\b(intern|available)/i,
+      /\bhow\s*long\b.*\bintern/i,
+    ],
     fromProfile: (p) => v(p.screeningDefaults.internshipDurationMonths),
   }),
   spec({
@@ -513,6 +519,7 @@ const SPECS: FieldTypeSpec[] = [
       /\bi\s*(hereby\s*)?(agree|consent|confirm|declare|certify|acknowledge|understand|authori[sz]e)\b/i,
       /\bterms\s*(and|&)\s*conditions\b/i,
       /\bprivacy\s*policy\b/i,
+      /\brecord\b.*\be-?mail\b.*\bresponse\b/i, // Google Forms "Record … as the email to be included with my response"
     ],
     fromProfile: none, // never auto-ticked
   }),
@@ -674,6 +681,8 @@ export function normalizeLabel(label: string): string {
 
 function matchesSpec(s: FieldTypeSpec, text: string, field: FieldContext): boolean {
   if (s.kinds && field.kind && !s.kinds.includes(field.kind)) return false;
+  // Identity values are text; a checkbox or radio that mentions "email" is never the email field.
+  if (s.identity && s.type !== 'gender' && (field.kind === 'checkbox' || field.kind === 'radio')) return false;
   if (!s.labelPatterns.some((re) => re.test(text))) return false;
   if (s.mustAlso && !s.mustAlso.some((re) => re.test(text))) return false;
   if (s.exclude && s.exclude.some((re) => re.test(text))) return false;
