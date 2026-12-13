@@ -60,7 +60,17 @@ function isOpen(type: FieldType | undefined): boolean {
 }
 
 /** Which fields go to the one AI call. Returns undefined when nothing needs it. */
-export function planAiStep(fields: ScannedField[], decisions: FillDecision[], profile: Profile, jdSummary?: string): AiPlan | undefined {
+export function planAiStep(
+  fields: ScannedField[],
+  decisions: FillDecision[],
+  profile: Profile,
+  opts: { jdSummary?: string; pastAnswers?: Map<string, Array<{ question: string; answer: string }>> } = {},
+): AiPlan | undefined {
+  const { jdSummary } = opts;
+  const question = (f: ScannedField) => {
+    const past = opts.pastAnswers?.get(f.fieldId);
+    return { fieldId: f.fieldId, label: f.label, ...(f.maxLength ? { maxLength: f.maxLength } : {}), ...(past?.length ? { pastAnswers: past } : {}) };
+  };
   const byId = new Map(fields.map((f) => [f.fieldId, f]));
   const classify: FillFormInput['fields'] = [];
   const questions: FillFormInput['questions'] = [];
@@ -71,7 +81,7 @@ export function planAiStep(fields: ScannedField[], decisions: FillDecision[], pr
     if (!f.label.trim()) continue;
 
     if (isOpen(d.fieldType)) {
-      if (TEXT_KINDS.has(f.kind)) questions.push({ fieldId: f.fieldId, label: f.label, ...(f.maxLength ? { maxLength: f.maxLength } : {}) });
+      if (TEXT_KINDS.has(f.kind)) questions.push(question(f));
       continue;
     }
     const unresolved = !d.fieldType || d.fieldType === 'unknown' || d.fieldType === 'yes_no_generic';
@@ -86,7 +96,7 @@ export function planAiStep(fields: ScannedField[], decisions: FillDecision[], pr
     // Unrecognised free-text questions may be open questions: draft them in the same call, keep the draft
     // only if the classification agrees.
     if (TEXT_KINDS.has(f.kind) && (f.kind === 'textarea' || QUESTION_LIKE.test(f.label))) {
-      questions.push({ fieldId: f.fieldId, label: f.label, ...(f.maxLength ? { maxLength: f.maxLength } : {}) });
+      questions.push(question(f));
     }
   }
   if (!classify.length && !questions.length) return undefined;

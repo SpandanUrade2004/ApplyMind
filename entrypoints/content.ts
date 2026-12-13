@@ -72,13 +72,13 @@ async function fill(): Promise<FrameFillResult> {
   let items = await apply(rules.decisions, kinds, frame);
   tracker.register(fields, handles, items);
 
-  // Step 4: one AI call for what is left; apply only the fields it changed.
+  // Steps 2–4: answer bank, then one AI call for what is left; apply only the fields that changed.
   if (!items.some((i) => i.status === 'needs_you')) return { ok: true, url, items };
-  const ai = await sendMessage('aiFields', { fields, decisions: rules.decisions, url }).catch((e: unknown) => ({
+  const ai = await sendMessage('matchRest', { fields, decisions: rules.decisions, url }).catch((e: unknown) => ({
     ok: false as const,
     error: e instanceof Error ? e.message : String(e),
   }));
-  if (!ai?.ok) return { ok: true, url, items, aiNote: ai?.error ?? 'The AI step did not answer — unknown questions were left for you.' };
+  if (!ai?.ok) return { ok: true, url, items, aiNote: ai?.error ?? 'The answer bank / AI step did not answer — unknown questions were left for you.' };
   const before = new Map(rules.decisions.map((d) => [d.fieldId, d]));
   const changed = ai.decisions.filter((d) => {
     const b = before.get(d.fieldId);

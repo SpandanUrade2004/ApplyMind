@@ -3,6 +3,9 @@
 import { browser, type Browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
 import { applyAiResult, planAiStep } from '@/lib/aiStep';
+import { bankCandidates, matchFromBank, usableAnswer, type BankResult } from '@/lib/bank';
+import { EMBEDDING_MODEL } from '@/lib/constants';
+import { embeddingsReady, embedLabels } from '@/lib/embed';
 import { planAnswerChanges, type CapturedField } from '@/lib/answers';
 import { db, getProfile } from '@/lib/db';
 import { debug } from '@/lib/debug';
@@ -80,6 +83,31 @@ async function setStage(tabId: number | undefined, text: string | null): Promise
   else await browser.storage.session.set({ [stageKey(tabId)]: text });
 }
 
+/** Embeds answers saved without an embedding, or from another model (all = every answer). Batches of 64. */
+async function embedStaleAnswers(all: boolean): Promise<{ ok: true; embedded: number } | { ok: false; error: string }> {
+  const stale = (await db.answers.toArray()).filter((a) => all || !usableAnswer(a));
+  let embedded = 0;
+  for (let i = 0; i < stale.length; i += 64) {
+    const batch = stale.slice(i, i + 64);
+    const emb = await embedLabels(batch.map((a) => a.question));
+    if (!emb.ok) return emb;
+    await db.answers.bulkPut(batch.map((a, k) => ({ ...a, embedding: emb.vectors[k]!, embeddingModel: EMBEDDING_MODEL })));
+    embedded += batch.length;
+  }
+  return { ok: true, embedded };
+}
+
+async function markUsed(ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  const now = Date.now();
+  await db.transaction('rw', db.answers, async () => {
+    for (const id of ids) await db.answers.where('id').equals(id).modify((a) => {
+      a.timesUsed += 1;
+      a.lastUsed = now;
+    });
+  });
+}
+
 async function saveAnswers(url: string, entries: CapturedField[], tabId?: number): Promise<SaveAnswersResult> {
   const profile = await getProfile();
   if (!profile) return { ok: false, error: NO_PROFILE };
@@ -89,11 +117,15 @@ async function saveAnswers(url: string, entries: CapturedField[], tabId?: number
     const key = fillStateKey(tabId);
     company = ((await browser.storage.session.get(key))[key] as TabFillState | undefined)?.company;
   }
+  // Embed the questions locally so paraphrases update the same answer; on failure, save now and embed later.
+  const emb = await keepAlive(() => embedLabels(entries.map((e) => e.label)));
+  const vectors = emb.ok ? new Map(entries.map((e, i) => [e.fieldId, emb.vectors[i]!])) : undefined;
   const changes = planAnswerChanges(entries, await db.answers.toArray(), {
     site: siteKey(url),
     company,
     redactor: makeRedactor(profile.identity),
     now: Date.now(),
+    ...(vectors ? { vectors } : {}),
   });
   await db.answers.bulkPut([...changes.create, ...changes.update]);
   debug('answers saved', changes.create.length, changes.update.length, changes.skipped.length);
@@ -118,27 +150,63 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     return { ok: true, decisions: matchByRules(fields, profile, { disabledFieldIds }) };
   },
 
-  aiFields: async ({ fields, decisions }, sender) => {
+  matchRest: async ({ fields, decisions: ruleDecisions }, sender) => {
     const profile = await getProfile();
     if (!profile) return { ok: false, error: NO_PROFILE };
     const settings = await getSettings();
     const tabId = sender.tab?.id;
-    const plan = planAiStep(fields, decisions, profile);
-    if (!plan) return { ok: true, decisions };
-    if (!isConfigured(settings)) {
-      return { ok: true, decisions, aiNote: 'AI is not set up, so unknown questions were left for you (Settings → provider, model, key).' };
+    const notes: string[] = [];
+    let decisions = ruleDecisions;
+    let pastAnswers: BankResult['pastAnswers'] | undefined;
+
+    // Steps 2–3: answer bank with local embeddings + guard. Skipped (no model load) when the bank is empty.
+    const candidates = bankCandidates(fields, decisions);
+    const answerCount = await db.answers.count();
+    if (candidates.length && answerCount) {
+      await setStage(tabId, (await embeddingsReady()) ? 'Matching your answer bank…' : 'Loading local embeddings (first time only)…');
+      const bank = await keepAlive(async () => {
+        await embedStaleAnswers(false);
+        const emb = await embedLabels(candidates.map((f) => f.label));
+        if (!emb.ok) return emb;
+        const vectors = new Map(candidates.map((f, i) => [f.fieldId, emb.vectors[i]!]));
+        return { ok: true as const, ...matchFromBank(fields, decisions, vectors, await db.answers.toArray(), { autoFill: settings.autoFillThreshold, suggest: settings.suggestThreshold }) };
+      });
+      if (bank.ok) {
+        decisions = bank.decisions;
+        pastAnswers = bank.pastAnswers;
+        await markUsed(bank.usedAnswerIds);
+      } else {
+        notes.push(`${bank.error} The answer bank was skipped this time.`);
+      }
     }
-    const local = decisions.filter((d) => d.status === 'filled' || d.status === 'suggested').length;
+
+    // Step 4: one batched AI call for what is still open.
+    const plan = planAiStep(fields, decisions, profile, { ...(pastAnswers ? { pastAnswers } : {}) });
+    const note = () => (notes.length ? { aiNote: notes.join(' ') } : {});
+    if (!plan) return { ok: true, decisions, ...note() };
+    if (!isConfigured(settings)) {
+      notes.push('AI is not set up, so unknown questions were left for you (Settings → provider, model, key).');
+      return { ok: true, decisions, ...note() };
+    }
+    const done = decisions.filter((d) => d.status === 'filled' || d.status === 'suggested').length;
     const n = plan.input.fields.length;
     const q = plan.input.questions.length;
-    await setStage(tabId, `${local} field${local === 1 ? '' : 's'} filled locally → ${n ? `Classifying ${n} field${n === 1 ? '' : 's'}` : ''}${n && q ? ' and ' : ''}${q ? `drafting ${q} answer${q === 1 ? '' : 's'}` : ''}…`);
+    await setStage(tabId, `${done} field${done === 1 ? '' : 's'} matched locally → ${n ? `Classifying ${n} field${n === 1 ? '' : 's'}` : ''}${n && q ? ' and ' : ''}${q ? `drafting ${q} answer${q === 1 ? '' : 's'}` : ''}…`);
     const res = await keepAlive(() => runTask(fillFormPrompt, plan.input, { settings, identity: profile.identity }));
-    if (!res.ok) return { ok: true, decisions, aiNote: res.error };
+    if (!res.ok) {
+      notes.push(res.error);
+      return { ok: true, decisions, ...note() };
+    }
     const merged = applyAiResult(fields, decisions, plan, res.output, profile, {
       threshold: settings.llmConfidenceThreshold,
       restore: res.restore,
     });
-    return { ok: true, decisions: merged, company: res.output.company, role: res.output.role };
+    return { ok: true, decisions: merged, company: res.output.company, role: res.output.role, ...note() };
+  },
+
+  reembedAnswers: async ({ all }) => {
+    const res = await keepAlive(() => embedStaleAnswers(all));
+    return res.ok ? { ok: true, embedded: res.embedded } : res;
   },
 
   fillTab: async ({ tabId }) => {

@@ -60,8 +60,10 @@ export interface MessageMap {
   revertTab: { req: { tabId?: number }; res: { ok: true; reverted: number } | Fail };
   /** Step 1: rules only (fast, local). */
   matchFields: { req: { fields: ScannedField[]; url: string }; res: { ok: true; decisions: FillDecision[] } | Fail };
-  /** Step 4: the one batched AI call for what rules left unresolved; returns the merged decisions. */
-  aiFields: { req: { fields: ScannedField[]; decisions: FillDecision[]; url: string }; res: ({ ok: true; decisions: FillDecision[] } & PageContext) | Fail };
+  /** Steps 2–4: answer bank (local embeddings + guard), then one batched AI call for what is still open. */
+  matchRest: { req: { fields: ScannedField[]; decisions: FillDecision[]; url: string }; res: ({ ok: true; decisions: FillDecision[] } & PageContext) | Fail };
+  /** Dashboard: embed answers saved without an embedding (or all, after a model change). */
+  reembedAnswers: { req: { all: boolean }; res: { ok: true; embedded: number } | Fail };
   /** From the content script on submit / pagehide. */
   saveAnswers: { req: { url: string; entries: CapturedField[]; trigger: 'submit' | 'pagehide' | 'button' }; res: SaveAnswersResult };
   /** From the side panel's Save answers button. */

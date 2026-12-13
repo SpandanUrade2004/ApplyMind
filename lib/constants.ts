@@ -17,6 +17,8 @@ export const LLM_MAX_RETRIES = 1;
 
 export const EMBEDDING_MODEL = 'Xenova/all-MiniLM-L6-v2';
 export const EMBEDDING_DIM = 384;
+/** Two questions are the same bank entry at this similarity (and a passing guard), section 8.5. */
+export const SAME_QUESTION_SIMILARITY = 0.92;
 
 export const ASSIST_DEBOUNCE_MS = 400;
 export const DUPLICATE_APPLICATION_WINDOW_DAYS = 60;

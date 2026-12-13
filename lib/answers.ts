@@ -1,7 +1,10 @@
 // Turning a captured form snapshot into answer-bank changes (section 8.5). Pure; unit-tested.
-// Week 3 matches existing answers by normalized question + field type; week 4 adds embeddings and the
-// guard-checked similarity (≥ 0.92) on top.
+// An existing answer is the same question if it has the same field type + normalized text, or (with embeddings)
+// similarity ≥ 0.92 that also passes the matching guard. Otherwise a new answer is created.
+import { EMBEDDING_MODEL, SAME_QUESTION_SIMILARITY } from './constants';
+import { cosine } from './embedText';
 import { classifyField, FIELD_TYPE_SPECS, normalizeLabel, type FieldType } from './fieldTypes';
+import { guardMatch } from './guard';
 import type { FillSource } from './matcher';
 import { removeCompany, type Redactor } from './redact';
 import type { Answer, AnswerType, FieldKind } from './types';
@@ -27,6 +30,8 @@ export interface AnswerContext {
   company?: string;
   redactor: Redactor;
   now: number;
+  /** Question embeddings by fieldId (local model). Missing → match by text only; embed later. */
+  vectors?: Map<string, number[]>;
 }
 
 export interface AnswerChanges {
@@ -52,7 +57,8 @@ function answerTypeFor(type: FieldType, value: string, kind: FieldKind): AnswerT
 
 export const questionKey = (label: string, type: FieldType) => `${type}::${normalizeLabel(label)}`;
 
-export function planAnswerChanges(entries: CapturedField[], existing: Answer[], ctx: AnswerContext): AnswerChanges {
+export function planAnswerChanges(entries: CapturedField[], existingIn: Answer[], ctx: AnswerContext): AnswerChanges {
+  let existing = existingIn;
   const out: AnswerChanges = { create: [], update: [], skipped: [] };
   const byKey = new Map(existing.map((a) => [questionKey(a.question, a.fieldType), a]));
   const seen = new Set<string>();
@@ -86,7 +92,8 @@ export function planAnswerChanges(entries: CapturedField[], existing: Answer[], 
       continue;
     }
 
-    const prev = byKey.get(key);
+    const v = ctx.vectors?.get(e.fieldId);
+    const prev = byKey.get(key) ?? (v ? nearestSame(e.label, type, v, existing) : undefined);
     if (prev) {
       const changed = !prev.locked && prev.answer !== answer;
       out.update.push({
@@ -98,12 +105,12 @@ export function planAnswerChanges(entries: CapturedField[], existing: Answer[], 
       });
       continue;
     }
-    out.create.push({
+    const created: Answer = {
       id: newId(),
       question: e.label.trim(),
       fieldType: type,
-      embedding: [], // computed by the local embedding model (week 4)
-      embeddingModel: '',
+      embedding: v ?? [], // empty → embedded later (re-embed on next match)
+      embeddingModel: v ? EMBEDDING_MODEL : '',
       answer,
       type: answerType,
       locked: false,
@@ -115,7 +122,21 @@ export function planAnswerChanges(entries: CapturedField[], existing: Answer[], 
       sourceSite: ctx.site,
       createdAt: ctx.now,
       updatedAt: ctx.now,
-    });
+    };
+    out.create.push(created);
+    if (v) existing = [...existing, created]; // later entries in the same flush can match it
   }
   return out;
+}
+
+/** An existing answer that asks the same thing: similar enough, same or compatible type, and guard-clean. */
+function nearestSame(label: string, type: FieldType, v: number[], existing: Answer[]): Answer | undefined {
+  let best: { a: Answer; s: number } | undefined;
+  for (const a of existing) {
+    if (a.embeddingModel !== EMBEDDING_MODEL || !a.embedding.length) continue;
+    if (a.fieldType !== type && a.fieldType !== 'unknown' && type !== 'unknown') continue;
+    const s = cosine(v, a.embedding);
+    if (s >= SAME_QUESTION_SIMILARITY && (!best || s > best.s) && guardMatch(label, a.question).ok) best = { a, s };
+  }
+  return best?.a;
 }
