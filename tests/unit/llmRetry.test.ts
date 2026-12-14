@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { busyMessage } from '@/lib/aiStep';
 import { LLM_TIMEOUT_MS } from '@/lib/constants';
 import { db } from '@/lib/db';
-import { retryAfterMs, runTask, testConnection, type LlmDeps } from '@/lib/llm';
+import { describeLlmError, retryAfterMs, runTask, testConnection, type LlmDeps } from '@/lib/llm';
 import type { FillDecision } from '@/lib/matcher';
 import { parseProfileJson } from '@/lib/profile';
 import { classifyFieldsPrompt } from '@/lib/prompts';
@@ -202,5 +202,15 @@ describe('busyMessage', () => {
     const d = (status: FillDecision['status']): FillDecision => ({ fieldId: Math.random().toString(), label: 'x', status, source: 'none' });
     const decisions = [...Array(7).fill('filled'), ...Array(2).fill('suggested'), ...Array(3).fill('needs_you'), 'skipped'].map((s) => d(s as FillDecision['status']));
     expect(busyMessage(settings, decisions)).toBe('Google Gemini is busy right now — filled 9 of 12 fields, 3 need you.');
+  });
+});
+
+describe('describeLlmError', () => {
+  it('names a schema rejection instead of blaming the model id', () => {
+    const err = new APICallError({
+      message: 'Provider returned error', url: 'u', requestBodyValues: {}, statusCode: 400,
+      responseBody: `{"error":{"message":"'required' is required to be supplied ... Missing 'option'.","param":"schema"}}`,
+    });
+    expect(describeLlmError(err, { provider: 'openrouter', model: 'x/y:free' })).toMatch(/does not accept the answer format/);
   });
 });

@@ -138,6 +138,9 @@ export function describeLlmError(
       if (body.includes('api key') || body.includes('api_key')) {
         return `Your API key was rejected by ${name} — check it in Settings.`;
       }
+      if (/schema|response_format|json/.test(body)) {
+        return `The model "${s.model}" on ${name} does not accept the answer format ApplyMind needs (structured JSON). Try another model.`;
+      }
       return `${name} rejected the request (400). Check the model id in Settings.`;
     }
     if (status && status >= 500) return `${name} is busy right now (server error ${status}). Try again shortly.`;

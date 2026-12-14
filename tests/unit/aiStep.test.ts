@@ -82,10 +82,10 @@ describe('applyAiResult', () => {
     role: 'Data Intern',
     fields: plan.classify!.fields.map((x) => {
       if (x.fieldId === 'pref') return { fieldId: 'pref', fieldType: 'work_mode', option: 'Full time', confidence: 0.6 };
-      if (x.fieldId === 'q9') return { fieldId: 'q9', fieldType: 'unknown', confidence: 0.1 };
-      if (x.fieldId === 'why') return { fieldId: 'why', fieldType: 'why_company', confidence: 0.95 };
-      if (x.fieldId === 'pkg') return { fieldId: 'pkg', fieldType: 'expected_ctc', confidence: 0.92 };
-      return { fieldId: x.fieldId, fieldType: 'unknown', confidence: 0.2 };
+      if (x.fieldId === 'q9') return { fieldId: 'q9', fieldType: 'unknown', option: null, confidence: 0.1 };
+      if (x.fieldId === 'why') return { fieldId: 'why', fieldType: 'why_company', option: null, confidence: 0.95 };
+      if (x.fieldId === 'pkg') return { fieldId: 'pkg', fieldType: 'expected_ctc', option: null, confidence: 0.92 };
+      return { fieldId: x.fieldId, fieldType: 'unknown', option: null, confidence: 0.2 };
     }),
     drafts: plan.drafts!.questions.map((q) => ({ fieldId: q.fieldId, text: 'I want to join {COMPANY} as {ROLE}.', usedFacts: [], confidence: 0.7 })),
   };
@@ -154,7 +154,7 @@ describe('runTask', () => {
     usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
     warnings: [],
   });
-  const good = { drafts: [{ fieldId: 'q', text: 'Because {NAME} likes data.', usedFacts: ['Built a churn model'], confidence: 0.7 }] };
+  const good = { company: null, role: null, drafts: [{ fieldId: 'q', text: 'Because {NAME} likes data.', usedFacts: ['Built a churn model'], confidence: 0.7 }] };
 
   beforeEach(async () => {
     await db.requestLog.clear();
@@ -296,7 +296,7 @@ describe('drafts survive a vague classification', () => {
   const opts = { threshold: 0.8, restore: (t: string) => t };
   const out: AiOutput = {
     fields: plan.classify!.fields.map((x) =>
-      x.fieldId === 'd3' ? { fieldId: x.fieldId, fieldType: 'how_heard', confidence: 0.9 } : { fieldId: x.fieldId, fieldType: 'unknown', confidence: 0.3 },
+      x.fieldId === 'd3' ? { fieldId: x.fieldId, fieldType: 'how_heard', option: null, confidence: 0.9 } : { fieldId: x.fieldId, fieldType: 'unknown', option: null, confidence: 0.3 },
     ),
     drafts: plan.drafts!.questions.map((q) => ({ fieldId: q.fieldId, text: `Draft for ${q.fieldId}`, usedFacts: [], confidence: 0.6 })),
   };
@@ -320,7 +320,7 @@ describe('runAiStep: classify and drafts in parallel', () => {
   const settingsLite = { provider: 'gemini' as const, llmConfidenceThreshold: 0.8 };
   const classifyOk = async (input: ClassifyFieldsInput) => ({
     ok: true as const,
-    output: { fields: input.fields.map((f) => ({ fieldId: f.fieldId, fieldType: f.fieldId === 'why' ? 'why_company' : 'expected_ctc', confidence: 0.95 })) },
+    output: { fields: input.fields.map((f) => ({ fieldId: f.fieldId, fieldType: f.fieldId === 'why' ? 'why_company' : 'expected_ctc', option: null, confidence: 0.95 })) },
     restore: (t: string) => t,
   });
 
@@ -364,7 +364,7 @@ describe('runAiStep: classify and drafts in parallel', () => {
       classify: classifyOk,
       drafts: async () => {
         called = true;
-        return { ok: true, output: { drafts: [] }, restore: (t) => t };
+        return { ok: true, output: { company: null, role: null, drafts: [] }, restore: (t) => t };
       },
     }, (t) => t);
     expect(called).toBe(false);

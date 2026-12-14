@@ -22,7 +22,8 @@ export interface ClassifyFieldsInput {
 export const classifiedFieldSchema = z.object({
   fieldId: z.string(),
   fieldType: z.enum(LLM_CLASSIFIABLE_FIELD_TYPES as [string, ...string[]]),
-  option: z.string().optional().describe('For select/radio/combobox only: the exact option text to pick'),
+  // Required but nullable, not optional: strict-schema providers (OpenAI, Meta via OpenRouter) need every key listed.
+  option: z.string().nullable().describe('For select/radio/combobox only: the exact option text to pick; null otherwise'),
   confidence: z.number().min(0).max(1),
 });
 
@@ -39,22 +40,22 @@ Rules:
 1. Use only the field's label, helper text, kind and options. Do not guess values for the user.
 2. fieldType must be one of the allowed types given in the request. Use "unknown" if none fits.
 3. Open questions that need a written answer (why this company, why this role, about yourself, describe a project) use the matching open type, or "other_open".
-4. "option" is only for select, radio and combobox fields, and must be copied exactly from that field's options. Omit it when no option clearly fits the type, or when choosing would require personal facts you were not given.
+4. "option" is only for select, radio and combobox fields, and must be copied exactly from that field's options. Use null when no option clearly fits the type, when choosing would require personal facts you were not given, or for other kinds.
 5. Opposing words change the type: "current" is not "expected", "10th" is not "12th", "start" is not "end".
 6. confidence is between 0 and 1: 0.9+ when the label states the type plainly, 0.5–0.8 when it is implied, below 0.5 when guessing.
 7. Return one entry for every fieldId in the request, in the same order.
 8. ${UNSURE_RULE}
 
 Examples:
-- {"fieldId":"f1","label":"Expected CTC (in LPA)","kind":"number"} → {"fieldId":"f1","fieldType":"expected_ctc","confidence":0.97}
-- {"fieldId":"f2","label":"Are you comfortable working from our Pune office 5 days a week?","kind":"radio","options":["Yes","No"]} → {"fieldId":"f2","fieldType":"work_mode","confidence":0.75}
-- {"fieldId":"f3","label":"Q4","helperText":"","kind":"text"} → {"fieldId":"f3","fieldType":"unknown","confidence":0.1}
+- {"fieldId":"f1","label":"Expected CTC (in LPA)","kind":"number"} → {"fieldId":"f1","fieldType":"expected_ctc","option":null,"confidence":0.97}
+- {"fieldId":"f2","label":"Are you comfortable working from our Pune office 5 days a week?","kind":"radio","options":["Yes","No"]} → {"fieldId":"f2","fieldType":"work_mode","option":null,"confidence":0.75}
+- {"fieldId":"f3","label":"Q4","helperText":"","kind":"text"} → {"fieldId":"f3","fieldType":"unknown","option":null,"confidence":0.1}
 
-Output format: a JSON object {"fields":[{"fieldId":string,"fieldType":string,"option"?:string,"confidence":number}]}.`;
+Output format: a JSON object {"fields":[{"fieldId":string,"fieldType":string,"option":string|null,"confidence":number}]}.`;
 
 export const classifyFieldsPrompt: PromptSpec<ClassifyFieldsInput, ClassifyFieldsOutput> = {
   id: 'classify_fields',
-  version: '1.0.0',
+  version: '1.1.0',
   system,
   buildPrompt: ({ fields, allowedTypes }) =>
     [
@@ -85,7 +86,7 @@ export const classifyFieldsPrompt: PromptSpec<ClassifyFieldsInput, ClassifyField
         continue;
       }
       if (!allowed.has(r.fieldType)) problems.push(`fieldType "${r.fieldType}" for ${r.fieldId} is not in the allowed list`);
-      if (r.option !== undefined && !(f.options ?? []).includes(r.option)) {
+      if (r.option != null && !(f.options ?? []).includes(r.option)) {
         problems.push(`option "${r.option}" for ${r.fieldId} is not one of its options`);
       }
     }

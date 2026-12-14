@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
 import { classifyFieldsPrompt, draftOpenAnswersPrompt } from '@/lib/prompts';
 import { UNSURE_RULE } from '@/lib/prompts/types';
@@ -34,7 +35,7 @@ describe('classify_fields', () => {
   it('accepts a valid answer', () => {
     const out = classifyFieldsPrompt.schema.parse({
       fields: [
-        { fieldId: 'a', fieldType: 'expected_ctc', confidence: 0.95 },
+        { fieldId: 'a', fieldType: 'expected_ctc', option: null, confidence: 0.95 },
         { fieldId: 'b', fieldType: 'work_mode', option: 'Remote', confidence: 0.8 },
       ],
     });
@@ -42,7 +43,7 @@ describe('classify_fields', () => {
   });
 
   it('rejects identity types at the schema level', () => {
-    const r = classifyFieldsPrompt.schema.safeParse({ fields: [{ fieldId: 'a', fieldType: 'email', confidence: 1 }] });
+    const r = classifyFieldsPrompt.schema.safeParse({ fields: [{ fieldId: 'a', fieldType: 'email', option: null, confidence: 1 }] });
     expect(r.success).toBe(false);
   });
 
@@ -67,9 +68,30 @@ describe('draft_open_answers', () => {
 
   it('flags over-length text and facts not in the list', () => {
     const problems = draftOpenAnswersPrompt.validate!(input, {
+      company: null,
+      role: null,
       drafts: [{ fieldId: 'q1', text: 'x'.repeat(60), usedFacts: ['Led a team of 50'], confidence: 0.7 }],
     });
     expect(problems.join(' ')).toMatch(/limit is 50/);
     expect(problems.join(' ')).toMatch(/copied exactly/);
+  });
+});
+
+describe('strict-schema providers (OpenAI, Meta via OpenRouter)', () => {
+  // Strict structured output requires every property to be listed in `required` and no extra keys.
+  function nonStrict(node: unknown, path = '$'): string[] {
+    if (!node || typeof node !== 'object') return [];
+    const n = node as Record<string, unknown>;
+    const out: string[] = [];
+    if (n.type === 'object' && n.properties) {
+      const keys = Object.keys(n.properties as object);
+      const req = new Set((n.required as string[] | undefined) ?? []);
+      for (const k of keys) if (!req.has(k)) out.push(`${path}.${k} is not required`);
+    }
+    for (const [k, v] of Object.entries(n)) out.push(...nonStrict(v, `${path}.${k}`));
+    return out;
+  }
+  it.each([classifyFieldsPrompt, draftOpenAnswersPrompt])('$id lists every key as required', (p) => {
+    expect(nonStrict(z.toJSONSchema(p.schema))).toEqual([]);
   });
 });

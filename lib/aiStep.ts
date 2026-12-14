@@ -209,7 +209,7 @@ export function applyAiResult(
         };
       }
     }
-    if (c.option !== undefined && CHOICE_KINDS.has(f.kind) && (f.options ?? []).includes(c.option)) {
+    if (c.option != null && CHOICE_KINDS.has(f.kind) && (f.options ?? []).includes(c.option)) {
       return {
         ...d,
         fieldType: type,
@@ -285,12 +285,14 @@ export async function runAiStep(
     .catch((e: unknown): TaskResult<DraftOpenAnswersOutput> => ({ ok: false, error: e instanceof Error ? e.message : String(e), reason: 'provider' }))
     .then((res): AiStepFinal => {
       const out = res.ok ? res.output : { drafts: [] };
-      const final = applyAiResult(fields, decisions, plan, { fields: classified, drafts: out.drafts, company: out.company, role: out.role }, profile, {
+      const company = ('company' in out && out.company) || undefined;
+      const role = ('role' in out && out.role) || undefined;
+      const final = applyAiResult(fields, decisions, plan, { fields: classified, drafts: out.drafts, company, role }, profile, {
         threshold,
         restore: res.ok ? res.restore : restore,
       });
       const draftNote = res.ok ? [] : [res.reason === 'busy' ? busyMessage(settings, final) : res.error];
-      return { decisions: final, company: out.company, role: out.role, notes: [...notes, ...draftNote] };
+      return { decisions: final, ...(company ? { company } : {}), ...(role ? { role } : {}), notes: [...notes, ...draftNote] };
     });
   return { decisions: first, notes, drafts };
 }
