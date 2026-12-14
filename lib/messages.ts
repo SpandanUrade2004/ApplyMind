@@ -61,7 +61,13 @@ export interface MessageMap {
   /** Step 1: rules only (fast, local). */
   matchFields: { req: { fields: ScannedField[]; url: string }; res: { ok: true; decisions: FillDecision[] } | Fail };
   /** Steps 2–4: answer bank (local embeddings + guard), then one batched AI call for what is still open. */
-  matchRest: { req: { fields: ScannedField[]; decisions: FillDecision[]; url: string }; res: ({ ok: true; decisions: FillDecision[] } & PageContext) | Fail };
+  matchRest: {
+    req: { fields: ScannedField[]; decisions: FillDecision[]; url: string };
+    /** `draftsJob` is set when a drafts request is still running: collect it with `collectDrafts`. */
+    res: ({ ok: true; decisions: FillDecision[]; draftsJob?: string } & PageContext) | Fail;
+  };
+  /** Waits for the drafts request started by `matchRest`; returns the final decisions (classify + drafts). */
+  collectDrafts: { req: { jobId: string }; res: ({ ok: true; decisions: FillDecision[] } & PageContext) | Fail };
   /** Dashboard: embed answers saved without an embedding (or all, after a model change). */
   reembedAnswers: { req: { all: boolean }; res: { ok: true; embedded: number } | Fail };
   /** From the content script on submit / pagehide. */

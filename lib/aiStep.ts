@@ -5,7 +5,9 @@ import { FIELD_TYPE_SPECS, LLM_CLASSIFIABLE_FIELD_TYPES, resolveFromProfile, typ
 import { formatValue } from './formatter';
 import { countDecisions, type FillDecision } from './matcher';
 import { PROVIDER_LABELS } from './constants';
-import type { FillFormInput, FillFormOutput } from './prompts/fill_form';
+import type { ClassifyFieldsInput, ClassifyFieldsOutput } from './prompts/classify_fields';
+import type { DraftOpenAnswersInput, DraftOpenAnswersOutput } from './prompts/draft_open_answers';
+import type { TaskResult } from './llm';
 import type { Profile, ScannedField, Settings } from './types';
 
 const CHOICE_KINDS = new Set(['select', 'radio', 'combobox']);
@@ -50,17 +52,30 @@ export function profileFacts(p: Profile, now: Date = new Date()): string[] {
   return facts.filter((f) => !isTodo(f)).slice(0, MAX_FACTS);
 }
 
+/**
+ * The AI step for one form: two batched requests sent in parallel (rule 5 as amended, see Decisions log):
+ * `classify` for every unresolved field and `drafts` for every open question. Either may be absent.
+ */
 export interface AiPlan {
-  input: FillFormInput;
+  classify?: ClassifyFieldsInput;
+  drafts?: DraftOpenAnswersInput;
   classifyIds: Set<string>;
   draftIds: Set<string>;
+}
+
+/** What came back so far. Missing parts (not asked, failed, or still running) are empty arrays. */
+export interface AiOutput {
+  company?: string;
+  role?: string;
+  fields: ClassifyFieldsOutput['fields'];
+  drafts: DraftOpenAnswersOutput['drafts'];
 }
 
 function isOpen(type: FieldType | undefined): boolean {
   return !!type && FIELD_TYPE_SPECS[type].group === 'open';
 }
 
-/** Which fields go to the one AI call. Returns undefined when nothing needs it. */
+/** Which fields go to the AI requests. Returns undefined when nothing needs them. */
 export function planAiStep(
   fields: ScannedField[],
   decisions: FillDecision[],
@@ -73,8 +88,8 @@ export function planAiStep(
     return { fieldId: f.fieldId, label: f.label, ...(f.maxLength ? { maxLength: f.maxLength } : {}), ...(past?.length ? { pastAnswers: past } : {}) };
   };
   const byId = new Map(fields.map((f) => [f.fieldId, f]));
-  const classify: FillFormInput['fields'] = [];
-  const questions: FillFormInput['questions'] = [];
+  const classify: ClassifyFieldsInput['fields'] = [];
+  const questions: DraftOpenAnswersInput['questions'] = [];
   for (const d of decisions) {
     const f = byId.get(d.fieldId);
     if (!f || d.status !== 'needs_you' || f.kind === 'file' || f.currentValue.trim()) continue;
@@ -94,21 +109,17 @@ export function planAiStep(
       kind: f.kind,
       ...(f.options?.length ? { options: f.options } : {}),
     });
-    // Unrecognised free-text questions may be open questions: draft them in the same call, keep the draft
-    // only if the classification agrees.
+    // Unrecognised free-text questions may be open questions: draft them too; the classification decides
+    // whether the draft is used.
     if (TEXT_KINDS.has(f.kind) && (f.kind === 'textarea' || QUESTION_LIKE.test(f.label))) {
       questions.push(question(f));
     }
   }
   if (!classify.length && !questions.length) return undefined;
   return {
-    input: {
-      fields: classify,
-      allowedTypes: LLM_CLASSIFIABLE_FIELD_TYPES,
-      questions,
-      facts: questions.length ? profileFacts(profile) : [],
-      ...(jdSummary ? { jdSummary } : {}),
-    },
+    ...(classify.length ? { classify: { fields: classify, allowedTypes: LLM_CLASSIFIABLE_FIELD_TYPES } } : {}),
+    // No open questions → no drafts request at all.
+    ...(questions.length ? { drafts: { questions, facts: profileFacts(profile), ...(jdSummary ? { jdSummary } : {}) } } : {}),
     classifyIds: new Set(classify.map((c) => c.fieldId)),
     draftIds: new Set(questions.map((q) => q.fieldId)),
   };
@@ -123,6 +134,8 @@ function fillPlaceholders(text: string, company?: string, role?: string): string
 export interface ApplyAiOptions {
   threshold: number;
   restore: (text: string) => string;
+  /** The drafts request is still running: open questions say "Drafting…" instead of "write this yourself". */
+  draftsPending?: boolean;
 }
 
 /** Merges the AI answer into the rule decisions. Drafts are always yellow suggestions (the user reviews them). */
@@ -130,7 +143,7 @@ export function applyAiResult(
   fields: ScannedField[],
   decisions: FillDecision[],
   plan: AiPlan,
-  out: FillFormOutput,
+  out: AiOutput,
   profile: Profile,
   opts: ApplyAiOptions,
 ): FillDecision[] {
@@ -138,8 +151,13 @@ export function applyAiResult(
   const classified = new Map(out.fields.filter((c) => plan.classifyIds.has(c.fieldId)).map((c) => [c.fieldId, c]));
   const drafts = new Map(out.drafts.filter((d) => plan.draftIds.has(d.fieldId)).map((d) => [d.fieldId, d]));
 
+  const waiting = (id: string, note: string) => (opts.draftsPending && plan.draftIds.has(id) ? 'Drafting an answer…' : note);
+
   return decisions.map((d) => {
     const f = byId.get(d.fieldId);
+    if (f && opts.draftsPending && plan.draftIds.has(d.fieldId) && !classified.has(d.fieldId)) {
+      return { ...d, note: 'Drafting an answer…' };
+    }
     if (!f || (!classified.has(d.fieldId) && !drafts.has(d.fieldId))) return d;
     const c = classified.get(d.fieldId);
     const type = (c?.fieldType as FieldType | undefined) ?? d.fieldType;
@@ -162,10 +180,17 @@ export function applyAiResult(
 
     // Open questions: use the draft if the AI wrote one.
     if (isOpen(type) || !c) {
-      return useDraft() ?? { ...d, fieldType: type, note: 'Open question — write this yourself' };
+      return useDraft() ?? { ...d, fieldType: type, note: waiting(d.fieldId, 'Open question — write this yourself') };
     }
     if (type === 'unknown') {
-      return useDraft() ?? { ...d, fieldType: 'unknown', confidence: c.confidence, note: `AI could not tell what this asks (${pct(c.confidence)})` };
+      return (
+        useDraft() ?? {
+          ...d,
+          fieldType: 'unknown',
+          confidence: c.confidence,
+          note: waiting(d.fieldId, `AI could not tell what this asks (${pct(c.confidence)})`),
+        }
+      );
     }
 
     const confident = c.confidence >= opts.threshold;
@@ -205,4 +230,67 @@ export function busyMessage(settings: Pick<Settings, 'provider'>, decisions: Fil
   const c = countDecisions(decisions);
   const fillable = c.total - c.skipped;
   return `${PROVIDER_LABELS[settings.provider]} is busy right now — filled ${c.filled + c.suggested} of ${fillable} fields, ${c.needsYou} need you.`;
+}
+
+// ---------- Running the two requests (rule 5 as amended: one batched request per task per form) ----------
+
+export interface AiRunners {
+  classify: (input: ClassifyFieldsInput) => Promise<TaskResult<ClassifyFieldsOutput>>;
+  drafts: (input: DraftOpenAnswersInput) => Promise<TaskResult<DraftOpenAnswersOutput>>;
+}
+
+export interface AiStepFinal {
+  decisions: FillDecision[];
+  company?: string;
+  role?: string;
+  notes: string[];
+}
+
+export interface AiStepFirst {
+  /** Rules + bank + classification: fill these now. */
+  decisions: FillDecision[];
+  notes: string[];
+  /** Present while drafts are still running; resolves to the final decisions (classification + drafts). */
+  drafts?: Promise<AiStepFinal>;
+}
+
+/**
+ * Starts classify and drafts together and returns as soon as classification is done (or failed).
+ * A slow or failed drafts request never holds back classified fields; its open questions end up "needs you".
+ */
+export async function runAiStep(
+  fields: ScannedField[],
+  decisions: FillDecision[],
+  plan: AiPlan,
+  profile: Profile,
+  settings: Pick<Settings, 'provider' | 'llmConfidenceThreshold'>,
+  runners: AiRunners,
+  restore: (text: string) => string,
+): Promise<AiStepFirst> {
+  const threshold = settings.llmConfidenceThreshold;
+  const draftsRun = plan.drafts ? runners.drafts(plan.drafts) : undefined;
+  const classifyRes = plan.classify ? await runners.classify(plan.classify) : undefined;
+  const classified = classifyRes?.ok ? classifyRes.output.fields : [];
+  const notes: string[] = [];
+  if (classifyRes && !classifyRes.ok) notes.push(classifyRes.reason === 'busy' ? busyMessage(settings, decisions) : classifyRes.error);
+
+  const first = applyAiResult(fields, decisions, plan, { fields: classified, drafts: [] }, profile, {
+    threshold,
+    restore,
+    draftsPending: !!draftsRun,
+  });
+  if (!draftsRun) return { decisions: first, notes };
+
+  const drafts = draftsRun
+    .catch((e: unknown): TaskResult<DraftOpenAnswersOutput> => ({ ok: false, error: e instanceof Error ? e.message : String(e), reason: 'provider' }))
+    .then((res): AiStepFinal => {
+      const out = res.ok ? res.output : { drafts: [] };
+      const final = applyAiResult(fields, decisions, plan, { fields: classified, drafts: out.drafts, company: out.company, role: out.role }, profile, {
+        threshold,
+        restore: res.ok ? res.restore : restore,
+      });
+      const draftNote = res.ok ? [] : [res.reason === 'busy' ? busyMessage(settings, final) : res.error];
+      return { decisions: final, company: out.company, role: out.role, notes: [...notes, ...draftNote] };
+    });
+  return { decisions: first, notes, drafts };
 }

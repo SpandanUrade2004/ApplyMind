@@ -2,14 +2,16 @@ import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import { MockLanguageModelV4 } from 'ai/test';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { applyAiResult, degreeFact, planAiStep, profileFacts } from '@/lib/aiStep';
+import { applyAiResult, degreeFact, planAiStep, profileFacts, runAiStep } from '@/lib/aiStep';
+import type { ClassifyFieldsInput } from '@/lib/prompts/classify_fields';
 import { DEFAULT_THRESHOLDS } from '@/lib/constants';
 import { db } from '@/lib/db';
 import { runTask, speedOptions, temperatureFor } from '@/lib/llm';
 import { APICallError } from 'ai';
 import { matchByRules } from '@/lib/matcher';
 import { parseProfileJson } from '@/lib/profile';
-import { fillFormPrompt, type FillFormOutput } from '@/lib/prompts/fill_form';
+import { classifyFieldsPrompt, draftOpenAnswersPrompt } from '@/lib/prompts';
+import type { AiOutput } from '@/lib/aiStep';
 import { assertNoPII, makeRedactor } from '@/lib/redact';
 import type { ScannedField, Settings } from '@/lib/types';
 
@@ -45,14 +47,15 @@ describe('planAiStep', () => {
   const plan = planAiStep(FIELDS, decisions, profile)!;
 
   it('sends only unresolved non-identity fields, never files or consent', () => {
-    const ids = plan.input.fields.map((x) => x.fieldId);
+    const ids = plan.classify!.fields.map((x) => x.fieldId);
     expect(ids).toEqual(expect.arrayContaining(['pref', 'q9']));
     for (const never of ['name', 'email', 'cv', 'agree']) expect(ids).not.toContain(never);
-    expect(plan.input.questions.map((q) => q.fieldId)).toContain('why');
+    expect(plan.drafts!.questions.map((q) => q.fieldId)).toContain('why');
   });
 
   it('carries no identity value once redacted, and no identity fields at all', () => {
-    const text = makeRedactor(profile.identity).redact(fillFormPrompt.buildPrompt(plan.input));
+    const r = makeRedactor(profile.identity);
+    const text = r.redact(classifyFieldsPrompt.buildPrompt(plan.classify!)) + r.redact(draftOpenAnswersPrompt.buildPrompt(plan.drafts!));
     expect(() => assertNoPII(text, profile.identity)).not.toThrow();
     const facts = profileFacts(profile).join('\n');
     for (const v of [profile.identity.email, profile.identity.phone, profile.identity.city, profile.identity.linkedin!]) {
@@ -61,7 +64,7 @@ describe('planAiStep', () => {
   });
 
   it('does not ask the AI what only the user knows (known type, no profile value)', () => {
-    expect(plan.input.fields.map((x) => x.fieldId)).not.toContain('src');
+    expect(plan.classify!.fields.map((x) => x.fieldId)).not.toContain('src');
   });
 
   it('returns nothing when rules resolved everything', () => {
@@ -74,17 +77,17 @@ describe('applyAiResult', () => {
   const decisions = matchByRules(FIELDS, profile);
   const plan = planAiStep(FIELDS, decisions, profile)!;
   const opts = { threshold: DEFAULT_THRESHOLDS.llmConfidence, restore: (t: string) => t };
-  const out: FillFormOutput = {
+  const out: AiOutput = {
     company: 'Acme Labs',
     role: 'Data Intern',
-    fields: plan.input.fields.map((x) => {
+    fields: plan.classify!.fields.map((x) => {
       if (x.fieldId === 'pref') return { fieldId: 'pref', fieldType: 'work_mode', option: 'Full time', confidence: 0.6 };
       if (x.fieldId === 'q9') return { fieldId: 'q9', fieldType: 'unknown', confidence: 0.1 };
       if (x.fieldId === 'why') return { fieldId: 'why', fieldType: 'why_company', confidence: 0.95 };
       if (x.fieldId === 'pkg') return { fieldId: 'pkg', fieldType: 'expected_ctc', confidence: 0.92 };
       return { fieldId: x.fieldId, fieldType: 'unknown', confidence: 0.2 };
     }),
-    drafts: plan.input.questions.map((q) => ({ fieldId: q.fieldId, text: 'I want to join {COMPANY} as {ROLE}.', usedFacts: [], confidence: 0.7 })),
+    drafts: plan.drafts!.questions.map((q) => ({ fieldId: q.fieldId, text: 'I want to join {COMPANY} as {ROLE}.', usedFacts: [], confidence: 0.7 })),
   };
   const merged = new Map(applyAiResult(FIELDS, decisions, plan, out, profile, opts).map((d) => [d.fieldId, d]));
 
@@ -103,7 +106,7 @@ describe('applyAiResult', () => {
     const fields = [f('mode', 'Preferred way of working', 'radio', { options: ['Remote', 'In office'] })];
     const d = matchByRules(fields, profile);
     const p = planAiStep(fields, d, profile)!;
-    const o: FillFormOutput = { fields: [{ fieldId: 'mode', fieldType: 'yes_no_generic', option: 'Remote', confidence: 0.95 }], drafts: [] };
+    const o: AiOutput = { fields: [{ fieldId: 'mode', fieldType: 'yes_no_generic', option: 'Remote', confidence: 0.95 }], drafts: [] };
     expect(applyAiResult(fields, d, p, o, profile, opts)[0]).toMatchObject({ status: 'filled', value: 'Remote' });
   });
 
@@ -141,8 +144,6 @@ describe('runTask', () => {
     zdrOnly: false,
   };
   const input = {
-    fields: [{ fieldId: 'a', label: 'Expected CTC', kind: 'number' as const }],
-    allowedTypes: ['expected_ctc', 'unknown'],
     // An old answer that still carries identity details must be redacted before sending.
     questions: [{ fieldId: 'q', label: `Hi, I am ${profile.identity.fullName}. Mail ${profile.identity.email}. Why us?` }],
     facts: ['Built a churn model'],
@@ -153,7 +154,7 @@ describe('runTask', () => {
     usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
     warnings: [],
   });
-  const good = { fields: [{ fieldId: 'a', fieldType: 'expected_ctc', confidence: 0.9 }], drafts: [{ fieldId: 'q', text: 'Because {NAME} likes data.', usedFacts: ['Built a churn model'], confidence: 0.7 }] };
+  const good = { drafts: [{ fieldId: 'q', text: 'Because {NAME} likes data.', usedFacts: ['Built a churn model'], confidence: 0.7 }] };
 
   beforeEach(async () => {
     await db.requestLog.clear();
@@ -161,7 +162,7 @@ describe('runTask', () => {
 
   it('redacts, logs exactly what was sent, and never logs the key', async () => {
     const model = new MockLanguageModelV4({ doGenerate: result(good) });
-    const res = await runTask(fillFormPrompt, input, { settings, identity: profile.identity, model });
+    const res = await runTask(draftOpenAnswersPrompt, input, { settings, identity: profile.identity, model });
     expect(res.ok).toBe(true);
     if (res.ok) expect(res.restore(res.output.drafts[0]!.text)).toBe(`Because ${profile.identity.fullName} likes data.`);
 
@@ -173,14 +174,14 @@ describe('runTask', () => {
       expect(text).toContain('{NAME}');
     }
     expect(JSON.stringify(logs)).not.toContain(settings.apiKey);
-    expect(logs[0]).toMatchObject({ task: 'fill_form', ok: true, promptVersion: fillFormPrompt.version });
+    expect(logs[0]).toMatchObject({ task: 'draft_open_answers', ok: true, promptVersion: draftOpenAnswersPrompt.version, attempt: 1 });
     expect(model.doGenerateCalls[0]!.temperature).toBe(0); // gemini 'mock-model' is not Gemini 3+
   });
 
   it('retries once with the problems appended, then succeeds', async () => {
-    const wrong = { ...good, fields: [{ fieldId: 'zzz', fieldType: 'expected_ctc', confidence: 0.9 }] };
+    const wrong = { drafts: [{ ...good.drafts[0]!, fieldId: 'zzz' }] };
     const model = new MockLanguageModelV4({ doGenerate: [result(wrong), result(good)] });
-    const res = await runTask(fillFormPrompt, input, { settings, identity: profile.identity, model });
+    const res = await runTask(draftOpenAnswersPrompt, input, { settings, identity: profile.identity, model });
     expect(res.ok).toBe(true);
     expect(model.doGenerateCalls).toHaveLength(2);
     expect(JSON.stringify(model.doGenerateCalls[1]!.prompt)).toContain('previous answer was not accepted');
@@ -189,13 +190,13 @@ describe('runTask', () => {
 
   it('gives a typed failure after the retry, so callers fall back', async () => {
     const model = new MockLanguageModelV4({ doGenerate: [result({ nope: 1 }), result({ nope: 2 })] });
-    const res = await runTask(fillFormPrompt, input, { settings, identity: profile.identity, model });
+    const res = await runTask(draftOpenAnswersPrompt, input, { settings, identity: profile.identity, model });
     expect(res.ok).toBe(false);
     expect(model.doGenerateCalls).toHaveLength(2);
   });
 
   it('does not call anything without a key', async () => {
-    const res = await runTask(fillFormPrompt, input, { settings: { ...settings, apiKey: '' }, identity: profile.identity });
+    const res = await runTask(draftOpenAnswersPrompt, input, { settings: { ...settings, apiKey: '' }, identity: profile.identity });
     expect(res).toMatchObject({ ok: false, reason: 'not_configured' });
   });
 });
@@ -203,9 +204,37 @@ describe('runTask', () => {
 describe('speedOptions', () => {
   it('keeps Gemini thinking short only for known families', () => {
     expect(speedOptions({ provider: 'gemini', model: 'gemini-2.5-flash' })).toEqual({ google: { thinkingConfig: { thinkingBudget: 0 } } });
-    expect(speedOptions({ provider: 'gemini', model: 'models/gemini-3.5-flash' })).toEqual({ google: { thinkingConfig: { thinkingLevel: 'low' } } });
+    expect(speedOptions({ provider: 'gemini', model: 'models/gemini-3.5-flash' })).toEqual({ google: { thinkingConfig: { thinkingLevel: 'minimal' } } });
+    expect(speedOptions({ provider: 'gemini', model: 'gemini-3.5-flash-lite' })).toEqual({ google: { thinkingConfig: { thinkingLevel: 'minimal' } } });
+    expect(speedOptions({ provider: 'gemini', model: 'gemini-3.1-pro-preview' })).toEqual({ google: { thinkingConfig: { thinkingLevel: 'low' } } });
     expect(speedOptions({ provider: 'gemini', model: 'gemma-3-27b-it' })).toBeUndefined();
     expect(speedOptions({ provider: 'openai', model: 'gpt-5-mini' })).toBeUndefined();
+  });
+
+  it("falls back from 'minimal' to 'low' when only 'minimal' is rejected", async () => {
+    const settings: Settings = {
+      provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'k', autoFillThreshold: 0.85, suggestThreshold: 0.7,
+      llmConfidenceThreshold: 0.8, enabledSites: [], disabledFields: {}, assistMode: true, zdrOnly: false,
+    };
+    const levels: unknown[] = [];
+    const model = new MockLanguageModelV4({
+      doGenerate: async (opts) => {
+        const level = (opts.providerOptions?.google?.thinkingConfig as { thinkingLevel?: string } | undefined)?.thinkingLevel;
+        levels.push(level);
+        if (level === 'minimal') {
+          throw new APICallError({ message: 'thinking_level minimal is not supported', url: 'x', requestBodyValues: {}, statusCode: 400, isRetryable: false });
+        }
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ fields: [] }) }],
+          finishReason: { unified: 'stop', raw: 'stop' },
+          usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+          warnings: [],
+        };
+      },
+    });
+    const res = await runTask(classifyFieldsPrompt, { fields: [], allowedTypes: [] }, { settings, identity: profile.identity, model });
+    expect(res.ok).toBe(true);
+    expect(levels).toEqual(['minimal', 'low']);
   });
 
   it('retries without the setting if the model rejects it', async () => {
@@ -228,9 +257,9 @@ describe('speedOptions', () => {
         };
       },
     });
-    const res = await runTask(fillFormPrompt, { fields: [], allowedTypes: [], questions: [], facts: [] }, { settings, identity: profile.identity, model });
+    const res = await runTask(classifyFieldsPrompt, { fields: [], allowedTypes: [] }, { settings, identity: profile.identity, model });
     expect(res.ok).toBe(true);
-    expect(calls).toBe(2);
+    expect(calls).toBe(3); // 'minimal' rejected → 'low' rejected → no setting
   });
 });
 
@@ -265,11 +294,11 @@ describe('drafts survive a vague classification', () => {
   const decisions = matchByRules(fields, profile);
   const plan = planAiStep(fields, decisions, profile)!;
   const opts = { threshold: 0.8, restore: (t: string) => t };
-  const out: FillFormOutput = {
-    fields: plan.input.fields.map((x) =>
+  const out: AiOutput = {
+    fields: plan.classify!.fields.map((x) =>
       x.fieldId === 'd3' ? { fieldId: x.fieldId, fieldType: 'how_heard', confidence: 0.9 } : { fieldId: x.fieldId, fieldType: 'unknown', confidence: 0.3 },
     ),
-    drafts: plan.input.questions.map((q) => ({ fieldId: q.fieldId, text: `Draft for ${q.fieldId}`, usedFacts: [], confidence: 0.6 })),
+    drafts: plan.drafts!.questions.map((q) => ({ fieldId: q.fieldId, text: `Draft for ${q.fieldId}`, usedFacts: [], confidence: 0.6 })),
   };
   const merged = new Map(applyAiResult(fields, decisions, plan, out, profile, opts).map((d) => [d.fieldId, d]));
 
@@ -279,5 +308,66 @@ describe('drafts survive a vague classification', () => {
 
   it('never drafts what only the user knows', () => {
     expect(merged.get('d3')?.status).toBe('needs_you');
+  });
+});
+
+describe('runAiStep: classify and drafts in parallel', () => {
+  const fields: ScannedField[] = [
+    { fieldId: 'pkg', kind: 'text', label: 'Your package expectation for this role?', required: false, currentValue: '' },
+    { fieldId: 'why', kind: 'textarea', label: 'Why do you want to join us?', required: false, currentValue: '' },
+  ];
+  const rules = matchByRules(fields, profile);
+  const settingsLite = { provider: 'gemini' as const, llmConfidenceThreshold: 0.8 };
+  const classifyOk = async (input: ClassifyFieldsInput) => ({
+    ok: true as const,
+    output: { fields: input.fields.map((f) => ({ fieldId: f.fieldId, fieldType: f.fieldId === 'why' ? 'why_company' : 'expected_ctc', confidence: 0.95 })) },
+    restore: (t: string) => t,
+  });
+
+  it('fills classified fields at once while a slow drafts call is still running', async () => {
+    const plan = planAiStep(fields, rules, profile)!;
+    expect(plan.classify).toBeDefined();
+    expect(plan.drafts).toBeDefined();
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    let draftsStarted = false;
+    const step = await runAiStep(fields, rules, plan, profile, settingsLite, {
+      classify: classifyOk,
+      drafts: async () => {
+        draftsStarted = true; // started in parallel, before classify returned
+        await slow;
+        return { ok: false, error: 'Google Gemini did not answer within 30 seconds', reason: 'provider' };
+      },
+    }, (t) => t);
+    expect(draftsStarted).toBe(true);
+    const pkg = step.decisions.find((d) => d.fieldId === 'pkg')!;
+    expect(pkg.status).toBe('filled');
+    expect(step.decisions.find((d) => d.fieldId === 'why')!.note).toBe('Drafting an answer…');
+    expect(step.drafts).toBeDefined();
+
+    release(); // drafts time out: classified field stays filled, open question needs you
+    const final = await step.drafts!;
+    expect(final.decisions.find((d) => d.fieldId === 'pkg')!.status).toBe('filled');
+    const why = final.decisions.find((d) => d.fieldId === 'why')!;
+    expect(why.status).toBe('needs_you');
+    expect(why.note).not.toBe('Drafting an answer…');
+    expect(why.value).toBeUndefined();
+    expect(final.notes.join(' ')).toMatch(/30 seconds/);
+  });
+
+  it('sends no drafts request when the form has no open questions', async () => {
+    const only: ScannedField[] = [{ fieldId: 'mode', kind: 'select', label: 'Mode', options: ['Remote', 'Office'], required: false, currentValue: '' }];
+    const plan = planAiStep(only, matchByRules(only, profile), profile)!;
+    expect(plan.drafts).toBeUndefined();
+    let called = false;
+    const step = await runAiStep(only, matchByRules(only, profile), plan, profile, settingsLite, {
+      classify: classifyOk,
+      drafts: async () => {
+        called = true;
+        return { ok: true, output: { drafts: [] }, restore: (t) => t };
+      },
+    }, (t) => t);
+    expect(called).toBe(false);
+    expect(step.drafts).toBeUndefined();
   });
 });

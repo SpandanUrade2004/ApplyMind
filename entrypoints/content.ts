@@ -79,15 +79,55 @@ async function fill(): Promise<FrameFillResult> {
     error: e instanceof Error ? e.message : String(e),
   }));
   if (!ai?.ok) return { ok: true, url, items, aiNote: ai?.error ?? 'The answer bank / AI step did not answer — unknown questions were left for you.' };
-  const before = new Map(rules.decisions.map((d) => [d.fieldId, d]));
-  const changed = ai.decisions.filter((d) => {
-    const b = before.get(d.fieldId);
-    return !b || b.status !== d.status || b.value !== d.value || b.note !== d.note;
+  items = await applyChanged(items, ai.decisions, kinds, frame, false);
+  tracker.register(fields, handles, items);
+  let context = { company: ai.company, role: ai.role, aiNote: ai.aiNote };
+
+  // Drafts arrive later from their own request; classification is already on the page.
+  if (ai.draftsJob) {
+    const drafts = await sendMessage('collectDrafts', { jobId: ai.draftsJob }).catch((e: unknown) => ({
+      ok: false as const,
+      error: e instanceof Error ? e.message : String(e),
+    }));
+    if (drafts?.ok) {
+      items = await applyChanged(items, drafts.decisions, kinds, frame, true);
+      tracker.register(fields, handles, items);
+      context = { company: drafts.company, role: drafts.role, aiNote: drafts.aiNote };
+    } else {
+      const error = drafts?.error ?? 'The drafts request did not answer.';
+      items = items.map((i) => (i.note === 'Drafting an answer…' ? { ...i, note: 'Open question — write this yourself' } : i));
+      for (const i of items) if (i.note === 'Open question — write this yourself') {
+        const h = handles.get(i.fieldId);
+        if (h) filler.highlight(h, i.status, tooltipFor(i));
+      }
+      context = { ...context, aiNote: [context.aiNote, error].filter(Boolean).join(' ') };
+    }
+  }
+  return { ok: true, url, items, ...context };
+}
+
+/**
+ * Applies only decisions that differ from what is on the page. In the drafts phase, a field the user has
+ * typed into meanwhile is left alone.
+ */
+async function applyChanged(
+  items: FillReportItem[],
+  next: FillDecision[],
+  kinds: Map<string, ScannedField['kind']>,
+  frame: string,
+  skipTyped: boolean,
+): Promise<FillReportItem[]> {
+  const current = new Map(items.map((i) => [i.fieldId, i]));
+  const changed = next.filter((d) => {
+    const b = current.get(d.fieldId);
+    if (b && (b.status !== d.status || b.value !== d.value || b.note !== d.note)) {
+      const h = handles.get(d.fieldId);
+      return !(skipTyped && h && b.value === undefined && currentValueOf(h).trim() !== '');
+    }
+    return !b;
   });
   const updated = new Map((await apply(changed, kinds, frame)).map((i) => [i.fieldId, i]));
-  items = items.map((i) => updated.get(i.fieldId) ?? i);
-  tracker.register(fields, handles, items);
-  return { ok: true, url, items, company: ai.company, role: ai.role, aiNote: ai.aiNote };
+  return items.map((i) => updated.get(i.fieldId) ?? i);
 }
 
 async function edit(fieldId: string, action: EditAction, value?: string): Promise<EditResult> {

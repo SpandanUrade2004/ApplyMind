@@ -100,7 +100,7 @@ describe('matchFromBank', () => {
     expect(r.decisions[0]?.value).toBeUndefined();
     expect(r.pastAnswers.get('q')).toEqual([{ question: 'Why do you want to join {COMPANY}?', answer: 'I like what {COMPANY} builds.' }]);
     const plan = planAiStep(fields, r.decisions, profile, { pastAnswers: r.pastAnswers })!;
-    expect(plan.input.questions[0]?.pastAnswers?.[0]?.answer).toContain('{COMPANY}');
+    expect(plan.drafts!.questions[0]?.pastAnswers?.[0]?.answer).toContain('{COMPANY}');
   });
 
   it('answers that change over time are suggestions even at high similarity', () => {

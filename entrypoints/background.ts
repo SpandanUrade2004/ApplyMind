@@ -2,9 +2,9 @@
 // Never import React, pdfjs-dist or @react-pdf/renderer here (rule 10).
 import { browser, type Browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import { applyAiResult, busyMessage, planAiStep } from '@/lib/aiStep';
+import { planAiStep, runAiStep } from '@/lib/aiStep';
 import { bankCandidates, matchFromBank, usableAnswer, type BankResult } from '@/lib/bank';
-import { EMBEDDING_MODEL } from '@/lib/constants';
+import { CLASSIFY_TIMEOUT_MS, EMBEDDING_MODEL, LLM_TIMEOUT_MS } from '@/lib/constants';
 import { embeddingsReady, embedLabels } from '@/lib/embed';
 import { planAnswerChanges, type CapturedField } from '@/lib/answers';
 import { db, getProfile } from '@/lib/db';
@@ -24,10 +24,11 @@ import {
   type SaveAnswersResult,
   type TabFillState,
 } from '@/lib/messages';
-import { fillFormPrompt } from '@/lib/prompts';
+import { classifyFieldsPrompt, draftOpenAnswersPrompt } from '@/lib/prompts';
 import { makeRedactor } from '@/lib/redact';
 import { getSettings } from '@/lib/settings';
 import { siteKey } from '@/lib/sites';
+import { newId } from '@/lib/utils';
 
 type Sender = Browser.runtime.MessageSender;
 type Handler<K extends MessageType> = (msg: Extract<Message, { type: K }>, sender: Sender) => Promise<ResponseOf<K>>;
@@ -82,6 +83,10 @@ async function setStage(tabId: number | undefined, text: string | null): Promise
   if (text === null) await browser.storage.session.remove(stageKey(tabId));
   else await browser.storage.session.set({ [stageKey(tabId)]: text });
 }
+
+/** Running drafts requests by job id. In memory: a restarted worker loses them, and the page says so. */
+const draftJobs = new Map<string, Promise<ResponseOf<'collectDrafts'>>>();
+const DRAFT_JOB_TTL_MS = 120_000;
 
 /** Embeds answers saved without an embedding, or from another model (all = every answer). Batches of 64. */
 async function embedStaleAnswers(all: boolean): Promise<{ ok: true; embedded: number } | { ok: false; error: string }> {
@@ -180,7 +185,8 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
       }
     }
 
-    // Step 4: one batched AI call for what is still open.
+    // Step 4: two batched AI requests in parallel — classify (15 s) and drafts (30 s). Classification goes back
+    // to the page as soon as it arrives; drafts are collected with `collectDrafts`.
     const plan = planAiStep(fields, decisions, profile, { ...(pastAnswers ? { pastAnswers } : {}) });
     const note = () => (notes.length ? { aiNote: notes.join(' ') } : {});
     if (!plan) return { ok: true, decisions, ...note() };
@@ -189,19 +195,40 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
       return { ok: true, decisions, ...note() };
     }
     const done = decisions.filter((d) => d.status === 'filled' || d.status === 'suggested').length;
-    const n = plan.input.fields.length;
-    const q = plan.input.questions.length;
+    const n = plan.classify?.fields.length ?? 0;
+    const q = plan.drafts?.questions.length ?? 0;
     await setStage(tabId, `${done} field${done === 1 ? '' : 's'} matched locally → ${n ? `Classifying ${n} field${n === 1 ? '' : 's'}` : ''}${n && q ? ' and ' : ''}${q ? `drafting ${q} answer${q === 1 ? '' : 's'}` : ''}…`);
-    const res = await keepAlive(() => runTask(fillFormPrompt, plan.input, { settings, identity: profile.identity }));
-    if (!res.ok) {
-      notes.push(res.reason === 'busy' ? busyMessage(settings, decisions) : res.error);
-      return { ok: true, decisions, ...note() };
+
+    const ctx = { settings, identity: profile.identity };
+    const step = await runAiStep(fields, decisions, plan, profile, settings, {
+      classify: (input) => keepAlive(() => runTask(classifyFieldsPrompt, input, { ...ctx, timeoutMs: CLASSIFY_TIMEOUT_MS })),
+      drafts: (input) => keepAlive(() => runTask(draftOpenAnswersPrompt, input, { ...ctx, timeoutMs: LLM_TIMEOUT_MS })),
+    }, makeRedactor(profile.identity).restore);
+    notes.push(...step.notes);
+    if (!step.drafts) return { ok: true, decisions: step.decisions, ...note() };
+
+    if (q) await setStage(tabId, `Drafting ${q} answer${q === 1 ? '' : 's'}…`);
+    const jobId = newId();
+    const earlier = notes.slice(0, notes.length - step.notes.length);
+    draftJobs.set(
+      jobId,
+      step.drafts.then((final) => {
+        const aiNote = [...earlier, ...final.notes].join(' ');
+        return { ok: true as const, decisions: final.decisions, company: final.company, role: final.role, ...(aiNote ? { aiNote } : {}) };
+      }),
+    );
+    setTimeout(() => draftJobs.delete(jobId), DRAFT_JOB_TTL_MS);
+    return { ok: true, decisions: step.decisions, draftsJob: jobId, ...note() };
+  },
+
+  collectDrafts: async ({ jobId }) => {
+    const job = draftJobs.get(jobId);
+    if (!job) return { ok: false, error: 'The drafts were lost (Chrome restarted ApplyMind) — click Fill again for drafts.' };
+    try {
+      return await keepAlive(() => job);
+    } finally {
+      draftJobs.delete(jobId);
     }
-    const merged = applyAiResult(fields, decisions, plan, res.output, profile, {
-      threshold: settings.llmConfidenceThreshold,
-      restore: res.restore,
-    });
-    return { ok: true, decisions: merged, company: res.output.company, role: res.output.role, ...note() };
   },
 
   reembedAnswers: async ({ all }) => {

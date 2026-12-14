@@ -13,6 +13,8 @@ export const DEFAULT_THRESHOLDS = {
 } as const;
 
 export const LLM_TIMEOUT_MS = 30_000;
+/** The classify request is small; it gets half the budget so drafts never hold up the form. */
+export const CLASSIFY_TIMEOUT_MS = 15_000;
 export const LLM_MAX_RETRIES = 1;
 
 export const EMBEDDING_MODEL = 'Xenova/all-MiniLM-L6-v2';

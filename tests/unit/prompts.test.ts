@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { classifyFieldsPrompt, draftOpenAnswersPrompt, fillFormPrompt } from '@/lib/prompts';
+import { classifyFieldsPrompt, draftOpenAnswersPrompt } from '@/lib/prompts';
 import { UNSURE_RULE } from '@/lib/prompts/types';
 import { LLM_CLASSIFIABLE_FIELD_TYPES } from '@/lib/fieldTypes';
 
 describe('prompt specs', () => {
-  for (const p of [classifyFieldsPrompt, draftOpenAnswersPrompt, fillFormPrompt]) {
+  for (const p of [classifyFieldsPrompt, draftOpenAnswersPrompt]) {
     it(`${p.id} has a version, the unsure rule, numbered rules and examples`, () => {
       expect(p.version).toMatch(/^\d+\.\d+\.\d+$/);
       expect(p.system).toContain(UNSURE_RULE);

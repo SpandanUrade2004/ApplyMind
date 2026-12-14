@@ -8,7 +8,7 @@ import { db } from '@/lib/db';
 import { retryAfterMs, runTask, testConnection, type LlmDeps } from '@/lib/llm';
 import type { FillDecision } from '@/lib/matcher';
 import { parseProfileJson } from '@/lib/profile';
-import { fillFormPrompt } from '@/lib/prompts/fill_form';
+import { classifyFieldsPrompt } from '@/lib/prompts';
 import type { Settings } from '@/lib/types';
 import { APICallError } from 'ai';
 
@@ -31,8 +31,8 @@ const settings: Settings = {
   assistMode: true,
   zdrOnly: false,
 };
-const input = { fields: [], allowedTypes: ['unknown'], questions: [], facts: [] };
-const GOOD = JSON.stringify({ fields: [], drafts: [] });
+const input = { fields: [], allowedTypes: ['unknown'] };
+const GOOD = JSON.stringify({ fields: [] });
 
 type Reply = { status: number; headers?: Record<string, string> } | 'ok' | 'network';
 
@@ -77,7 +77,7 @@ function clockDeps(fetchImpl: typeof fetch, start = 1_000_000): LlmDeps & { slep
   };
 }
 
-const run = (s: Settings, deps: LlmDeps) => runTask(fillFormPrompt, input, { settings: s, identity: profile.identity, deps });
+const run = (s: Settings, deps: LlmDeps) => runTask(classifyFieldsPrompt, input, { settings: s, identity: profile.identity, deps });
 
 describe('runTask with temporary provider errors', () => {
   beforeEach(async () => {
