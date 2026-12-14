@@ -14,7 +14,8 @@
     "test:watch": "vitest",
     "postinstall": "wxt prepare",
     "test:e2e": "wxt build && playwright test",
-    "test:embed": "wxt build && EMBED_E2E=1 playwright test tests/e2e/embed.spec.ts"
+    "test:embed": "wxt build && EMBED_E2E=1 playwright test tests/e2e/embed.spec.ts",
+    "probe:speed": "MODEL_PROBE=1 vitest run tests/model-cases/speed.probe.test.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.120",

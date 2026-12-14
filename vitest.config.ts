@@ -4,7 +4,8 @@ import { WxtVitest } from 'wxt/testing/vitest-plugin';
 export default defineConfig({
   plugins: [WxtVitest()],
   test: {
-    include: ['tests/unit/**/*.test.ts'],
+    // Live-provider probes run only through their own scripts (they need TEST_API_KEY).
+    include: process.env.MODEL_PROBE ? ['tests/model-cases/**/*.test.ts'] : ['tests/unit/**/*.test.ts'],
     environment: 'node',
   },
 });
