@@ -171,6 +171,10 @@ export interface RequestLogEntry {
   durationMs: number;
   ok: boolean;
   error?: string;
+  /** 1-based attempt number within one call (retries and the fallback model each add one). */
+  attempt?: number;
+  /** HTTP status of a failed attempt, if the provider answered. */
+  httpStatus?: number;
 }
 
 export interface PinnedJd {
@@ -212,6 +216,8 @@ export interface ScannedField {
 export interface Settings {
   provider: ProviderId;
   model: string;
+  /** Optional second model id (same provider and key), tried once when the main one is busy (429/5xx). */
+  fallbackModel?: string;
   apiKey: string; // never logged
   autoFillThreshold: number;
   suggestThreshold: number;

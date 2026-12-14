@@ -2,7 +2,7 @@
 // Never import React, pdfjs-dist or @react-pdf/renderer here (rule 10).
 import { browser, type Browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import { applyAiResult, planAiStep } from '@/lib/aiStep';
+import { applyAiResult, busyMessage, planAiStep } from '@/lib/aiStep';
 import { bankCandidates, matchFromBank, usableAnswer, type BankResult } from '@/lib/bank';
 import { EMBEDDING_MODEL } from '@/lib/constants';
 import { embeddingsReady, embedLabels } from '@/lib/embed';
@@ -194,7 +194,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     await setStage(tabId, `${done} field${done === 1 ? '' : 's'} matched locally → ${n ? `Classifying ${n} field${n === 1 ? '' : 's'}` : ''}${n && q ? ' and ' : ''}${q ? `drafting ${q} answer${q === 1 ? '' : 's'}` : ''}…`);
     const res = await keepAlive(() => runTask(fillFormPrompt, plan.input, { settings, identity: profile.identity }));
     if (!res.ok) {
-      notes.push(res.error);
+      notes.push(res.reason === 'busy' ? busyMessage(settings, decisions) : res.error);
       return { ok: true, decisions, ...note() };
     }
     const merged = applyAiResult(fields, decisions, plan, res.output, profile, {

@@ -14,7 +14,7 @@ import type { Profile, PromptTaskId, RequestLogEntry, Settings } from './types';
 import { newId } from './utils';
 
 /** OpenRouter: ask only for providers that do not store or train on prompts (zero data retention). */
-function zdrFetch(): typeof fetch {
+function zdrFetch(base: typeof fetch = fetch): typeof fetch {
   return async (input, init) => {
     if (init?.body && typeof init.body === 'string') {
       try {
@@ -25,28 +25,31 @@ function zdrFetch(): typeof fetch {
         // not JSON: send as is
       }
     }
-    return fetch(input, init);
+    return base(input, init);
   };
 }
 
-export function getModel(s: Settings): LanguageModel {
+/** `fetchImpl` is a test seam (mocked fetch); production uses the global fetch. */
+export function getModel(s: Settings, fetchImpl?: typeof fetch): LanguageModel {
+  const f = fetchImpl ? { fetch: fetchImpl } : {};
   switch (s.provider) {
     case 'gemini':
-      return createGoogleGenerativeAI({ apiKey: s.apiKey })(s.model);
+      return createGoogleGenerativeAI({ apiKey: s.apiKey, ...f })(s.model);
     case 'openai':
-      return createOpenAI({ apiKey: s.apiKey })(s.model);
+      return createOpenAI({ apiKey: s.apiKey, ...f })(s.model);
     case 'anthropic':
       return createAnthropic({
         apiKey: s.apiKey,
         headers: { 'anthropic-dangerous-direct-browser-access': 'true' },
+        ...f,
       })(s.model);
     case 'groq':
-      return createGroq({ apiKey: s.apiKey })(s.model);
+      return createGroq({ apiKey: s.apiKey, ...f })(s.model);
     case 'openrouter':
       return createOpenAI({
         apiKey: s.apiKey,
         baseURL: 'https://openrouter.ai/api/v1',
-        ...(s.zdrOnly ? { fetch: zdrFetch() } : {}),
+        ...(s.zdrOnly ? { fetch: zdrFetch(fetchImpl) } : f),
       }).chat(s.model);
   }
 }
@@ -113,7 +116,7 @@ export function describeLlmError(err: unknown, s: Pick<Settings, 'provider' | 'm
     const status = err.statusCode;
     if (status === 401 || status === 403) return `Your API key was rejected by ${name} — check it in Settings.`;
     if (status === 404) return `${name} does not know the model "${s.model}" — check the model id in Settings.`;
-    if (status === 429) return `${name} says you hit a rate or quota limit. Wait a minute or check your plan.`;
+    if (status === 429) return `${name} is busy right now (rate or quota limit). Wait a minute, or check your plan.`;
     if (status === 400) {
       const body = (err.responseBody ?? '').toLowerCase();
       if (body.includes('api key') || body.includes('api_key')) {
@@ -121,7 +124,7 @@ export function describeLlmError(err: unknown, s: Pick<Settings, 'provider' | 'm
       }
       return `${name} rejected the request (400). Check the model id in Settings.`;
     }
-    if (status && status >= 500) return `${name} had a server error (${status}). Try again shortly.`;
+    if (status && status >= 500) return `${name} is busy right now (server error ${status}). Try again shortly.`;
   }
   const msg = err instanceof Error ? err.message : String(err);
   if (opts.timedOut) {
@@ -138,22 +141,171 @@ export async function logRequest(entry: Omit<RequestLogEntry, 'id' | 'timestamp'
 
 export type TaskResult<O> =
   | { ok: true; output: O; /** swaps {NAME} back locally */ restore: (text: string) => string }
-  | { ok: false; error: string; reason: 'not_configured' | 'pii' | 'provider' | 'invalid' };
+  | { ok: false; error: string; reason: 'not_configured' | 'pii' | 'provider' | 'invalid' | 'busy' };
 
 /** Errors worth one retry with the problem appended: the model answered, but not in the right shape. */
 function isShapeError(err: unknown): boolean {
   return NoObjectGeneratedError.isInstance(err) || (err instanceof Error && /type validation|json/i.test(err.message));
 }
 
+// ---------- Transient errors: retries, Retry-After, fallback model ----------
+
+/** HTTP statuses worth retrying: rate limit and temporary server trouble. 400/401/403/404 never are. */
+export const TRANSIENT_STATUSES: ReadonlySet<number> = new Set([429, 500, 502, 503, 504]);
+export const MAX_TRANSIENT_RETRIES = 2;
+const BACKOFF_MS = [1000, 3000];
+const JITTER_MS = 250;
+const MAX_RETRY_AFTER_MS = 5000;
+/** Do not start an attempt (retry or fallback) with less than this left of the 30 s budget. */
+const MIN_ATTEMPT_MS = 2000;
+
+/** Test seams: mocked fetch and instant sleeps. Production uses the defaults. */
+export interface LlmDeps {
+  fetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  random?: () => number;
+}
+
+export function httpStatusOf(err: unknown): number | undefined {
+  return APICallError.isInstance(err) ? err.statusCode : undefined;
+}
+
+/** Could not reach the provider at all (no HTTP status), and not our own abort. */
+export function isNetworkError(err: unknown): boolean {
+  if (err instanceof Error && err.name === 'AbortError') return false;
+  if (APICallError.isInstance(err)) return err.statusCode === undefined && !/abort/i.test(err.message);
+  return err instanceof TypeError && /fetch|network|load failed/i.test(err.message);
+}
+
+export function isTransientError(err: unknown): boolean {
+  const status = httpStatusOf(err);
+  return status !== undefined ? TRANSIENT_STATUSES.has(status) : isNetworkError(err);
+}
+
+/** Retry-After in ms (seconds or an HTTP date), capped at 5 s. */
+export function retryAfterMs(err: unknown, now: number = Date.now()): number | undefined {
+  if (!APICallError.isInstance(err)) return undefined;
+  const headers = err.responseHeaders ?? {};
+  const raw = Object.entries(headers).find(([k]) => k.toLowerCase() === 'retry-after')?.[1];
+  if (!raw) return undefined;
+  const secs = Number(raw);
+  const ms = Number.isFinite(secs) ? secs * 1000 : Date.parse(raw) - now;
+  if (!Number.isFinite(ms) || ms < 0) return undefined;
+  return Math.min(ms, MAX_RETRY_AFTER_MS);
+}
+
+type Attempt = {
+  model: LanguageModel;
+  modelId: string;
+  attempt: number;
+  signal: AbortSignal;
+  providerOptions: ProviderOptions | undefined;
+  /** Problems with the previous answer's shape, to append to the prompt. */
+  shapeFeedback: string | undefined;
+};
+type Outcome<T> = { kind: 'ok'; value: T } | { kind: 'shape'; problem: string };
+type FailureLog = { modelId: string; attempt: number; err: unknown; durationMs: number; message: string; providerOptions: ProviderOptions | undefined };
+type EngineResult<T> = { ok: true; value: T; modelId: string } | { ok: false; error: string; reason: 'provider' | 'invalid' | 'busy' };
+type ProviderOptions = Record<string, Record<string, JSONValue>>;
+
 /**
- * Runs one fixed, versioned prompt (rule 2): redact → assertNoPII → generateObject (temperature 0, 30 s timeout)
- * → deterministic validation → at most one retry with the problems appended → typed failure for the caller's fallback.
- * Every attempt is written to requestLog with the redacted prompt exactly as sent.
+ * One AI call with all its attempts inside the 30 s budget:
+ * - shape errors (bad JSON / failed validation): one retry with the problems appended (section 9.1);
+ * - 429 / 5xx / network: up to 2 retries after 1 s and 3 s (+ jitter), or Retry-After up to 5 s;
+ * - still 429 / 5xx: the optional fallback model once;
+ * - anything else (400/401/403/404, our timeout): stop at once.
+ * A retry that would not fit in the budget is skipped.
+ */
+async function callWithRetries<T>(
+  settings: Settings,
+  deps: LlmDeps & { model?: LanguageModel },
+  run: (a: Attempt) => Promise<Outcome<T>>,
+  logFailure: (f: FailureLog) => Promise<void>,
+): Promise<EngineResult<T>> {
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const random = deps.random ?? Math.random;
+  const deadline = now() + LLM_TIMEOUT_MS;
+  const primary = settings.model.trim();
+  const fallback = settings.fallbackModel?.trim();
+  const modelIds = fallback && fallback !== primary ? [primary, fallback] : [primary];
+
+  let attempt = 0;
+  let shapeRetries = 0;
+  let shapeFeedback: string | undefined;
+  let last: { error: string; reason: 'provider' | 'invalid' | 'busy' } = { error: 'No answer', reason: 'provider' };
+
+  for (let mi = 0; mi < modelIds.length; mi++) {
+    const modelId = modelIds[mi]!;
+    const s = { ...settings, model: modelId };
+    const model = mi === 0 && deps.model ? deps.model : getModel(s, deps.fetch);
+    let providerOptions = speedOptions(s);
+    let transientRetries = 0;
+    const maxTransient = mi === 0 ? MAX_TRANSIENT_RETRIES : 0; // the fallback model gets one try
+
+    for (;;) {
+      const remaining = deadline - now();
+      if (attempt > 0 && remaining < MIN_ATTEMPT_MS) return { ok: false, ...last };
+      attempt++;
+      const { signal, clear } = timeoutSignal(Math.max(remaining, 1));
+      const started = now();
+      try {
+        const out = await run({ model, modelId, attempt, signal, providerOptions, shapeFeedback });
+        if (out.kind === 'ok') return { ok: true, value: out.value, modelId };
+        last = { error: `The AI answer did not pass checks: ${out.problem}`, reason: 'invalid' };
+        if (shapeRetries >= LLM_MAX_RETRIES) return { ok: false, ...last };
+        shapeRetries++;
+        shapeFeedback = out.problem;
+        continue;
+      } catch (err) {
+        const timedOut = signal.aborted;
+        const shape = isShapeError(err);
+        const message = shape ? (err as Error).message : describeLlmError(err, s, { timedOut });
+        await logFailure({ modelId, attempt, err, durationMs: now() - started, message, providerOptions });
+        if (timedOut) return { ok: false, error: message, reason: 'provider' };
+        if (providerOptions && isThinkingRejection(err)) {
+          providerOptions = undefined; // this model does not take the speed setting: try once without it
+          continue;
+        }
+        if (shape) {
+          last = { error: `The AI answer did not pass checks: ${message.slice(0, 500)}`, reason: 'invalid' };
+          if (shapeRetries >= LLM_MAX_RETRIES) return { ok: false, ...last };
+          shapeRetries++;
+          shapeFeedback = message.slice(0, 500);
+          continue;
+        }
+        if (!isTransientError(err)) return { ok: false, error: message, reason: 'provider' };
+        last = { error: message, reason: 'busy' };
+        if (transientRetries < maxTransient) {
+          const ra = retryAfterMs(err, now());
+          const delay = ra ?? BACKOFF_MS[transientRetries]! + random() * JITTER_MS;
+          if (now() + delay + MIN_ATTEMPT_MS <= deadline) {
+            transientRetries++;
+            await sleep(delay);
+            continue;
+          }
+        }
+        // Out of retries (or time): 429/5xx move on to the fallback model; network errors would fail there too.
+        if (httpStatusOf(err) !== undefined && mi + 1 < modelIds.length) break;
+        return { ok: false, ...last };
+      } finally {
+        clear();
+      }
+    }
+  }
+  return { ok: false, ...last };
+}
+
+/**
+ * Runs one fixed, versioned prompt (rule 2): redact → assertNoPII → generateObject → deterministic validation,
+ * through callWithRetries (shape retry, transient retries, fallback model, 30 s budget) → typed failure for
+ * the caller's fallback. Every attempt is written to requestLog with the redacted prompt exactly as sent.
  */
 export async function runTask<I, O>(
   spec: PromptSpec<I, O>,
   input: I,
-  ctx: { settings: Settings; identity: Profile['identity']; /** tests only */ model?: LanguageModel },
+  ctx: { settings: Settings; identity: Profile['identity']; /** tests only */ model?: LanguageModel; deps?: LlmDeps },
 ): Promise<TaskResult<O>> {
   const { settings, identity } = ctx;
   if (!isConfigured(settings)) return { ok: false, error: 'AI is not set up (Settings → provider, model, key).', reason: 'not_configured' };
@@ -165,95 +317,111 @@ export async function runTask<I, O>(
   } catch (e) {
     return { ok: false, error: describeLlmError(e, settings), reason: 'pii' };
   }
+  const promptFor = (feedback?: string) =>
+    feedback
+      ? `${basePrompt}\n\nYour previous answer was not accepted:\n- ${feedback}\nReturn a corrected JSON object in the exact output format.`
+      : basePrompt;
+  const logBase = (modelId: string, attempt: number, feedback?: string) => ({
+    provider: settings.provider,
+    model: modelId,
+    task: spec.id,
+    promptVersion: spec.version,
+    promptText: `${spec.system}\n\n---\n\n${promptFor(feedback)}`,
+    attempt,
+  });
+  const now = ctx.deps?.now ?? Date.now;
+  let feedbackSent: string | undefined;
 
-  const model = ctx.model ?? getModel(settings);
-  let prompt = basePrompt;
-  let lastError = '';
-  let providerOptions = speedOptions(settings);
-  for (let attempt = 0; attempt <= LLM_MAX_RETRIES; attempt++) {
-    const started = Date.now();
-    const { signal, clear } = timeoutSignal();
-    const log = { provider: settings.provider, model: settings.model, task: spec.id, promptVersion: spec.version, promptText: `${spec.system}\n\n---\n\n${prompt}` };
-    try {
-      const res = await generateObject({
+  const res = await callWithRetries<O>(
+    settings,
+    { ...ctx.deps, ...(ctx.model ? { model: ctx.model } : {}) },
+    async ({ model, modelId, attempt, signal, providerOptions, shapeFeedback }) => {
+      feedbackSent = shapeFeedback;
+      const started = now();
+      const r = await generateObject({
         model,
         schema: spec.schema,
         system: spec.system,
-        prompt,
-        ...(temperatureFor(settings) !== undefined ? { temperature: temperatureFor(settings) } : {}),
+        prompt: promptFor(shapeFeedback),
+        ...(temperatureFor({ provider: settings.provider, model: modelId }) !== undefined
+          ? { temperature: temperatureFor({ provider: settings.provider, model: modelId }) }
+          : {}),
         maxRetries: 0,
         abortSignal: signal,
         ...(providerOptions ? { providerOptions } : {}),
       });
-      const output = res.object as O;
+      const output = r.object as O;
       const problems = spec.validate?.(input, output) ?? [];
       await logRequest({
-        ...log,
+        ...logBase(modelId, attempt, shapeFeedback),
         responseText: JSON.stringify(output),
-        durationMs: Date.now() - started,
+        durationMs: now() - started,
         ok: problems.length === 0,
         ...(problems.length ? { error: problems.join('; ') } : {}),
       });
-      if (!problems.length) return { ok: true, output, restore: redactor.restore };
-      lastError = problems.join('; ');
-    } catch (err) {
-      const shape = isShapeError(err);
-      const message = shape ? (err as Error).message : describeLlmError(err, settings, { timedOut: signal.aborted });
+      return problems.length ? { kind: 'shape', problem: problems.join('; ') } : { kind: 'ok', value: output };
+    },
+    async ({ modelId, attempt, err, durationMs, message, providerOptions }) => {
+      const status = httpStatusOf(err);
       await logRequest({
-        ...log,
+        ...logBase(modelId, attempt, feedbackSent),
         responseText: NoObjectGeneratedError.isInstance(err) ? (err.text ?? '') : '',
-        durationMs: Date.now() - started,
+        durationMs,
         ok: false,
+        ...(status !== undefined ? { httpStatus: status } : {}),
         error: `${message}\n[${rawError(err)}]${providerOptions ? `\n[options: ${JSON.stringify(providerOptions)}]` : ''}`,
       });
-      if (providerOptions && isThinkingRejection(err)) {
-        providerOptions = undefined; // this model does not take the speed setting: try once without it
-        continue;
-      }
-      if (!shape) return { ok: false, error: message, reason: 'provider' };
-      lastError = message.slice(0, 500);
-    } finally {
-      clear();
-    }
-    prompt = `${basePrompt}\n\nYour previous answer was not accepted:\n- ${lastError}\nReturn a corrected JSON object in the exact output format.`;
-  }
-  return { ok: false, error: `The AI answer did not pass checks: ${lastError}`, reason: 'invalid' };
+    },
+  );
+  return res.ok ? { ok: true, output: res.value, restore: redactor.restore } : res;
 }
 
 const TEST_PROMPT = 'Reply with the single word: ok';
 
-/** Runs a tiny fixed prompt to check provider, model and key. Logged to requestLog like any call. */
-export async function testConnection(s: Settings): Promise<TestConnectionResult> {
+/** Runs a tiny fixed prompt to check provider, model and key (same retries as runTask). Logged like any call. */
+export async function testConnection(s: Settings, deps: LlmDeps = {}): Promise<TestConnectionResult> {
   if (!s.apiKey) return { ok: false, error: 'Add your API key in Settings first.' };
   if (!s.model.trim()) return { ok: false, error: 'Enter a model id in Settings first.' };
-  const started = Date.now();
-  const { signal, clear } = timeoutSignal();
-  const base = {
+  const now = deps.now ?? Date.now;
+  const started = now();
+  const base = (modelId: string, attempt: number) => ({
     provider: s.provider,
-    model: s.model,
+    model: modelId,
     task: 'test_connection' as PromptTaskId,
     promptVersion: '1.0.0',
     promptText: TEST_PROMPT,
-  };
-  try {
-    const providerOptions = speedOptions(s);
-    const res = await generateText({
-      model: getModel(s),
-      prompt: TEST_PROMPT,
-      ...(temperatureFor(s) !== undefined ? { temperature: temperatureFor(s) } : {}),
-      maxRetries: 0,
-      abortSignal: signal,
-      ...(providerOptions ? { providerOptions } : {}),
-    });
-    const durationMs = Date.now() - started;
-    await logRequest({ ...base, responseText: res.text, durationMs, ok: true });
-    return { ok: true, durationMs, reply: res.text.trim().slice(0, 50) };
-  } catch (err) {
-    const durationMs = Date.now() - started;
-    const error = describeLlmError(err, s, { timedOut: signal.aborted });
-    await logRequest({ ...base, responseText: '', durationMs, ok: false, error: `${error}\n[${rawError(err)}]` });
-    return { ok: false, error: `${error} (after ${(durationMs / 1000).toFixed(1)} s)` };
-  } finally {
-    clear();
-  }
+    attempt,
+  });
+  const res = await callWithRetries<{ text: string; modelId: string }>(
+    s,
+    deps,
+    async ({ model, modelId, attempt, signal, providerOptions }) => {
+      const t0 = now();
+      const r = await generateText({
+        model,
+        prompt: TEST_PROMPT,
+        ...(temperatureFor({ provider: s.provider, model: modelId }) !== undefined ? { temperature: temperatureFor({ provider: s.provider, model: modelId }) } : {}),
+        maxRetries: 0,
+        abortSignal: signal,
+        ...(providerOptions ? { providerOptions } : {}),
+      });
+      await logRequest({ ...base(modelId, attempt), responseText: r.text, durationMs: now() - t0, ok: true });
+      return { kind: 'ok', value: { text: r.text, modelId } };
+    },
+    async ({ modelId, attempt, err, durationMs, message }) => {
+      const status = httpStatusOf(err);
+      await logRequest({
+        ...base(modelId, attempt),
+        responseText: '',
+        durationMs,
+        ok: false,
+        ...(status !== undefined ? { httpStatus: status } : {}),
+        error: `${message}\n[${rawError(err)}]`,
+      });
+    },
+  );
+  const durationMs = now() - started;
+  if (!res.ok) return { ok: false, error: `${res.error} (after ${(durationMs / 1000).toFixed(1)} s)` };
+  const via = res.value.modelId !== s.model.trim() ? ` (main model busy — answered by the fallback ${res.value.modelId})` : '';
+  return { ok: true, durationMs, reply: `${res.value.text.trim().slice(0, 50)}${via}` };
 }

@@ -32,7 +32,7 @@ export function SettingsPage() {
 
   async function save(): Promise<boolean> {
     try {
-      setS(await saveSettings({ ...s!, model: s!.model.trim(), apiKey: s!.apiKey.trim() }));
+      setS(await saveSettings({ ...s!, model: s!.model.trim(), fallbackModel: s!.fallbackModel?.trim() || undefined, apiKey: s!.apiKey.trim() }));
       setSaved(true);
       setSaveError(null);
       return true;
@@ -90,6 +90,13 @@ export function SettingsPage() {
           </Field>
           <Field label="Model id" hint={`Use a fast, cheap model — ${PROVIDER_MODEL_HINTS[s.provider]}.`}>
             <Input value={s.model} onChange={(e) => update('model', e.target.value)} placeholder="model id" />
+          </Field>
+          <Field
+            label="Fallback model id (optional)"
+            className="sm:col-span-2"
+            hint="Same provider and key. Tried once when the main model is busy (rate limit or server error) — use a stable Flash-Lite model."
+          >
+            <Input value={s.fallbackModel ?? ''} onChange={(e) => update('fallbackModel', e.target.value)} placeholder="e.g. a stable Flash-Lite model id" />
           </Field>
           <Field
             label="API key"

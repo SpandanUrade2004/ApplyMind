@@ -199,6 +199,8 @@ export const requestLogEntrySchema = z.object({
   durationMs: z.number(),
   ok: z.boolean(),
   error: z.string().optional(),
+  attempt: z.number().int().positive().optional(),
+  httpStatus: z.number().int().optional(),
 }) satisfies z.ZodType<RequestLogEntry>;
 
 export const pinnedJdSchema = z.object({
@@ -216,6 +218,7 @@ const unit = z.number().min(0).max(1);
 export const settingsSchema = z.object({
   provider: z.enum(providerIds).default('gemini'),
   model: z.string().default(''),
+  fallbackModel: z.string().optional(),
   apiKey: z.string().default(''),
   autoFillThreshold: unit.default(DEFAULT_THRESHOLDS.autoFill),
   suggestThreshold: unit.default(DEFAULT_THRESHOLDS.suggest),

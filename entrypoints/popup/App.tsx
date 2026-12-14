@@ -27,7 +27,7 @@ export default function App() {
     setStatus({ kind: 'ok', text: 'Filling…' });
     try {
       const res = await sendMessage('fillTab', { tabId: await activeTabId() });
-      setStatus(res.ok ? { kind: 'ok', text: summary(res.counts) } : { kind: 'error', text: res.error });
+      setStatus(res.ok ? { kind: 'ok', text: res.aiNote ?? summary(res.counts) } : { kind: 'error', text: res.error });
     } catch (e) {
       setStatus({ kind: 'error', text: (e as Error).message });
     } finally {

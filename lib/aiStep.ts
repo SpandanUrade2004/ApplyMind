@@ -3,9 +3,10 @@
 // text; values for known types always come from the profile.
 import { FIELD_TYPE_SPECS, LLM_CLASSIFIABLE_FIELD_TYPES, resolveFromProfile, type FieldType } from './fieldTypes';
 import { formatValue } from './formatter';
-import type { FillDecision } from './matcher';
+import { countDecisions, type FillDecision } from './matcher';
+import { PROVIDER_LABELS } from './constants';
 import type { FillFormInput, FillFormOutput } from './prompts/fill_form';
-import type { Profile, ScannedField } from './types';
+import type { Profile, ScannedField, Settings } from './types';
 
 const CHOICE_KINDS = new Set(['select', 'radio', 'combobox']);
 const TEXT_KINDS = new Set(['text', 'textarea']);
@@ -197,4 +198,11 @@ export function applyAiResult(
     // A known type with no profile value (salary, how you heard…): only the user knows, so no draft is used.
     return { ...d, fieldType: type, confidence: c.confidence, note: `AI ${pct(c.confidence)}: ${type} — needs your answer` };
   });
+}
+
+/** "Gemini is busy right now — filled 9 of 12 fields, 3 need you." Counts what rules and the answer bank filled. */
+export function busyMessage(settings: Pick<Settings, 'provider'>, decisions: FillDecision[]): string {
+  const c = countDecisions(decisions);
+  const fillable = c.total - c.skipped;
+  return `${PROVIDER_LABELS[settings.provider]} is busy right now — filled ${c.filled + c.suggested} of ${fillable} fields, ${c.needsYou} need you.`;
 }
