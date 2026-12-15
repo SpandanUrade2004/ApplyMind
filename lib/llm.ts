@@ -5,7 +5,7 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createGroq } from '@ai-sdk/groq';
 import { createOpenAI } from '@ai-sdk/openai';
 import { APICallError, generateObject, generateText, NoObjectGeneratedError, type JSONValue, type LanguageModel } from 'ai';
-import { LLM_MAX_RETRIES, LLM_TIMEOUT_MS, PROVIDER_LABELS } from './constants';
+import { LLM_MAX_RETRIES, LLM_TIMEOUT_MS, PROVIDER_LABELS, DEFAULT_CUSTOM_BASE_URL, KEY_OPTIONAL_PROVIDERS } from './constants';
 import { db } from './db';
 import type { TestConnectionResult } from './messages';
 import type { PromptSpec } from './prompts/types';
@@ -53,7 +53,21 @@ export function getModel(s: Settings, fetchImpl?: typeof fetch): LanguageModel {
         baseURL: 'https://openrouter.ai/api/v1',
         ...(s.zdrOnly ? { fetch: zdrFetch(fetchImpl) } : f),
       }).chat(s.model);
+    case 'custom':
+      // Chat Completions with a JSON-schema response format: what FreeLLMAPI, Ollama and LM Studio implement.
+      // Local servers often need no key; the SDK still wants one, and a dummy bearer token is ignored by them.
+      return createOpenAI({
+        apiKey: s.apiKey.trim() || 'no-key',
+        baseURL: customBaseUrl(s),
+        name: 'custom',
+        ...f,
+      }).chat(s.model);
   }
+}
+
+/** The custom server's base URL without a trailing slash. */
+export function customBaseUrl(s: Pick<Settings, 'customBaseUrl'>): string {
+  return (s.customBaseUrl?.trim() || DEFAULT_CUSTOM_BASE_URL).replace(/\/+$/, '');
 }
 
 /**
@@ -97,7 +111,7 @@ function isThinkingRejection(err: unknown): boolean {
 }
 
 export function isConfigured(s: Settings): boolean {
-  return s.apiKey.trim() !== '' && s.model.trim() !== '';
+  return (KEY_OPTIONAL_PROVIDERS.has(s.provider) || s.apiKey.trim() !== '') && s.model.trim() !== '';
 }
 
 /** Abort signal that fires after `ms`; call `clear()` when the request settles. */
@@ -123,11 +137,14 @@ export function rawError(err: unknown): string {
 /** Plain-words error for the user (section 20). Never includes the key. */
 export function describeLlmError(
   err: unknown,
-  s: Pick<Settings, 'provider' | 'model'>,
+  s: Pick<Settings, 'provider' | 'model'> & Partial<Pick<Settings, 'customBaseUrl'>>,
   opts: { timedOut?: boolean; timeoutMs?: number } = {},
 ): string {
   const name = PROVIDER_LABELS[s.provider];
   if (err instanceof PIILeakError) return err.message;
+  if (s.provider === 'custom' && !opts.timedOut && isNetworkError(err)) {
+    return `Can't reach your custom AI server at ${customBaseUrl(s)} — is FreeLLMAPI running?`;
+  }
   if (APICallError.isInstance(err)) {
     const status = err.statusCode;
     if (status === 401 || status === 403) return `Your API key was rejected by ${name} — check it in Settings.`;
@@ -294,6 +311,8 @@ async function callWithRetries<T>(
           continue;
         }
         if (!isTransientError(err)) return { ok: false, error: message, reason: 'provider' };
+        // A server on the user's own machine that refuses connections is not running: retrying will not help.
+        if (settings.provider === 'custom' && httpStatusOf(err) === undefined) return { ok: false, error: message, reason: 'provider' };
         last = { error: message, reason: 'busy' };
         if (transientRetries < maxTransient) {
           const ra = retryAfterMs(err, now());
@@ -405,7 +424,7 @@ const TEST_PROMPT = 'Reply with the single word: ok';
 
 /** Runs a tiny fixed prompt to check provider, model and key (same retries as runTask). Logged like any call. */
 export async function testConnection(s: Settings, deps: LlmDeps = {}): Promise<TestConnectionResult> {
-  if (!s.apiKey) return { ok: false, error: 'Add your API key in Settings first.' };
+  if (!s.apiKey && !KEY_OPTIONAL_PROVIDERS.has(s.provider)) return { ok: false, error: 'Add your API key in Settings first.' };
   if (!s.model.trim()) return { ok: false, error: 'Enter a model id in Settings first.' };
   const now = deps.now ?? Date.now;
   const started = now();

@@ -5,7 +5,9 @@ import { Eye, EyeOff, Loader2, PlugZap, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, Input, Select } from '@/components/ui/form';
-import { PROVIDER_LABELS, PROVIDER_MODEL_HINTS, type ProviderId } from '@/lib/constants';
+import { browser } from 'wxt/browser';
+import { DEFAULT_CUSTOM_BASE_URL, KEY_OPTIONAL_PROVIDERS, PROVIDER_LABELS, PROVIDER_MODEL_HINTS, type ProviderId } from '@/lib/constants';
+import { checkCustomBaseUrl } from '@/lib/customServer';
 import { sendMessage, type TestConnectionResult } from '@/lib/messages';
 import { providersWithKey, switchProvider } from '@/lib/providerSetup';
 import { getSettings, saveSettings } from '@/lib/settings';
@@ -42,7 +44,27 @@ export function SettingsPage() {
 
   async function save(): Promise<boolean> {
     try {
-      setS(await saveSettings({ ...s!, model: s!.model.trim(), fallbackModel: s!.fallbackModel?.trim() || undefined, apiKey: s!.apiKey.trim() }));
+      if (s!.provider === 'custom') {
+        const check = checkCustomBaseUrl(s!.customBaseUrl);
+        if (!check.ok) {
+          setSaveError(check.error);
+          return false;
+        }
+        // Servers that are not on this machine need the user's OK for their host (asked during this click).
+        if (check.needsPermission && !(await browser.permissions.request({ origins: [check.origin] }))) {
+          setSaveError(`ApplyMind needs permission to reach ${check.origin.replace('/*', '')} to use this server.`);
+          return false;
+        }
+      }
+      setS(
+        await saveSettings({
+          ...s!,
+          model: s!.model.trim(),
+          fallbackModel: s!.fallbackModel?.trim() || undefined,
+          apiKey: s!.apiKey.trim(),
+          customBaseUrl: s!.customBaseUrl?.trim() || DEFAULT_CUSTOM_BASE_URL,
+        }),
+      );
       setSaved(true);
       setSaveError(null);
       return true;
@@ -99,7 +121,24 @@ export function SettingsPage() {
               ))}
             </Select>
           </Field>
-          <Field label="Model id" hint={`Use a fast, cheap model — ${PROVIDER_MODEL_HINTS[s.provider]}.`}>
+          {s.provider === 'custom' ? (
+            <Field
+              label="Base URL"
+              className="sm:col-span-2"
+              hint="An OpenAI-compatible server such as FreeLLMAPI, Ollama (http://localhost:11434/v1) or LM Studio (http://localhost:1234/v1). Servers on this computer need no extra permission; others ask once when you save."
+            >
+              <Input
+                value={s.customBaseUrl ?? DEFAULT_CUSTOM_BASE_URL}
+                onChange={(e) => update('customBaseUrl', e.target.value)}
+                placeholder={DEFAULT_CUSTOM_BASE_URL}
+                spellCheck={false}
+              />
+            </Field>
+          ) : null}
+          <Field
+            label="Model id"
+            hint={s.provider === 'custom' ? `${PROVIDER_MODEL_HINTS.custom}.` : `Use a fast, cheap model — ${PROVIDER_MODEL_HINTS[s.provider]}.`}
+          >
             <Input value={s.model} onChange={(e) => update('model', e.target.value)} placeholder="model id" />
           </Field>
           <Field
@@ -110,7 +149,7 @@ export function SettingsPage() {
             <Input value={s.fallbackModel ?? ''} onChange={(e) => update('fallbackModel', e.target.value)} placeholder="e.g. a stable Flash-Lite model id" />
           </Field>
           <Field
-            label="API key"
+            label={KEY_OPTIONAL_PROVIDERS.has(s.provider) ? 'API key (optional)' : 'API key'}
             className="sm:col-span-2"
             hint="Stored only in this browser (chrome.storage.local), one per provider — switching providers brings back that provider's key. Set a spending limit on the key at your provider."
           >
@@ -121,7 +160,7 @@ export function SettingsPage() {
                 onChange={(e) => update('apiKey', e.target.value)}
                 autoComplete="off"
                 spellCheck={false}
-                placeholder="paste your key"
+                placeholder={KEY_OPTIONAL_PROVIDERS.has(s.provider) ? 'leave empty if your server needs no key' : 'paste your key'}
               />
               <Button variant="outline" size="icon" onClick={() => setShowKey(!showKey)} aria-label={showKey ? 'Hide key' : 'Show key'}>
                 {showKey ? <EyeOff /> : <Eye />}

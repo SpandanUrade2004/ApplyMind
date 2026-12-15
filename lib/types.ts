@@ -226,6 +226,8 @@ export interface Settings {
   /** Optional second model id (same provider and key), tried once when the main one is busy (429/5xx). */
   fallbackModel?: string;
   apiKey: string; // never logged
+  /** Custom provider only: base URL of an OpenAI-compatible server (FreeLLMAPI, Ollama, LM Studio). */
+  customBaseUrl?: string;
   /** Key, model and fallback remembered for each provider, so switching back restores them. Keys never logged. */
   perProvider?: Partial<Record<ProviderId, ProviderSetup>>;
   autoFillThreshold: number;

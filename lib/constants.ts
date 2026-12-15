@@ -49,7 +49,15 @@ export const API_HOST_PERMISSIONS = [
   'https://openrouter.ai/*',
   'https://huggingface.co/*',
   'https://cdn-lfs.huggingface.co/*',
+  // Custom OpenAI-compatible servers on the user's own machine (any port). Other hosts are asked for at runtime.
+  'http://localhost/*',
+  'http://127.0.0.1/*',
 ] as const;
+
+/** Any other custom server URL is requested at runtime (Settings → Save). */
+export const OPTIONAL_HOST_PERMISSIONS = ['http://*/*', 'https://*/*'] as const;
+
+export const DEFAULT_CUSTOM_BASE_URL = 'http://localhost:3001/v1';
 
 export const PROVIDER_LABELS = {
   gemini: 'Google Gemini',
@@ -57,6 +65,7 @@ export const PROVIDER_LABELS = {
   anthropic: 'Anthropic Claude',
   groq: 'Groq',
   openrouter: 'OpenRouter',
+  custom: 'Custom (OpenAI-compatible)',
 } as const;
 
 export type ProviderId = keyof typeof PROVIDER_LABELS;
@@ -67,7 +76,11 @@ export const PROVIDER_MODEL_HINTS: Record<ProviderId, string> = {
   anthropic: 'e.g. a fast "haiku" model id',
   groq: 'e.g. an instant Llama model id',
   openrouter: 'e.g. vendor/model-name as listed on openrouter.ai',
+  custom: 'Pick a fixed model, not auto, for consistent answers',
 };
+
+/** Providers that work without an API key (a server on the user's own machine may not need one). */
+export const KEY_OPTIONAL_PROVIDERS: ReadonlySet<ProviderId> = new Set(['custom']);
 
 export const TRACKS = ['product', 'ai_engineering', 'data_science'] as const;
 

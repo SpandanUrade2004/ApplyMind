@@ -1,6 +1,6 @@
 // Zod schemas for every stored record (section 6). `satisfies` keeps them in step with lib/types.ts.
 import { z } from 'zod';
-import { DEFAULT_THRESHOLDS, PROVIDER_LABELS, type ProviderId } from './constants';
+import { DEFAULT_THRESHOLDS, PROVIDER_LABELS, type ProviderId, DEFAULT_CUSTOM_BASE_URL } from './constants';
 import { FIELD_TYPES } from './fieldTypes';
 import type {
   Answer,
@@ -220,6 +220,7 @@ export const settingsSchema = z.object({
   model: z.string().default(''),
   fallbackModel: z.string().optional(),
   apiKey: z.string().default(''),
+  customBaseUrl: z.string().default(DEFAULT_CUSTOM_BASE_URL),
   perProvider: z
     .partialRecord(z.enum(providerIds), z.object({ apiKey: z.string(), model: z.string(), fallbackModel: z.string().optional() }))
     .optional(),
