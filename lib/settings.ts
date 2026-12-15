@@ -2,6 +2,7 @@
 // except as the auth header to its own provider.
 import { browser } from 'wxt/browser';
 import { DEFAULT_SETTINGS, settingsSchema } from './schemas';
+import { rememberProvider } from './providerSetup';
 import type { Settings } from './types';
 
 const KEY = 'settings';
@@ -13,13 +14,16 @@ export async function getSettings(): Promise<Settings> {
 }
 
 export async function saveSettings(patch: Partial<Settings>): Promise<Settings> {
-  const next = settingsSchema.parse({ ...(await getSettings()), ...patch });
+  // Always remember the active provider's key and model, so switching providers never loses them.
+  const next = settingsSchema.parse(rememberProvider({ ...(await getSettings()), ...patch }));
   await browser.storage.local.set({ [KEY]: next });
   return next;
 }
 
-/** Settings without the key, safe to show or export. */
+/** Settings without any key, safe to show or export (models per provider are kept). */
 export function withoutApiKey(s: Settings): Omit<Settings, 'apiKey'> {
-  const { apiKey: _omit, ...rest } = s;
-  return rest;
+  const { apiKey: _omit, perProvider, ...rest } = s;
+  if (!perProvider) return rest;
+  const models = Object.fromEntries(Object.entries(perProvider).map(([p, v]) => [p, { ...v, apiKey: '' }]));
+  return { ...rest, perProvider: models };
 }

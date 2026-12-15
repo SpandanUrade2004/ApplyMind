@@ -213,12 +213,21 @@ export interface ScannedField {
   pattern?: string;
 }
 
+/** What is remembered for one provider (chrome.storage.local only). */
+export interface ProviderSetup {
+  apiKey: string;
+  model: string;
+  fallbackModel?: string;
+}
+
 export interface Settings {
   provider: ProviderId;
   model: string;
   /** Optional second model id (same provider and key), tried once when the main one is busy (429/5xx). */
   fallbackModel?: string;
   apiKey: string; // never logged
+  /** Key, model and fallback remembered for each provider, so switching back restores them. Keys never logged. */
+  perProvider?: Partial<Record<ProviderId, ProviderSetup>>;
   autoFillThreshold: number;
   suggestThreshold: number;
   llmConfidenceThreshold: number;

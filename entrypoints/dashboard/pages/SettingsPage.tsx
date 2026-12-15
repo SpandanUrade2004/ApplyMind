@@ -7,6 +7,7 @@ import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from
 import { Field, Input, Select } from '@/components/ui/form';
 import { PROVIDER_LABELS, PROVIDER_MODEL_HINTS, type ProviderId } from '@/lib/constants';
 import { sendMessage, type TestConnectionResult } from '@/lib/messages';
+import { providersWithKey, switchProvider } from '@/lib/providerSetup';
 import { getSettings, saveSettings } from '@/lib/settings';
 import type { Settings } from '@/lib/types';
 
@@ -26,6 +27,15 @@ export function SettingsPage() {
 
   const update = <K extends keyof Settings>(key: K, value: Settings[K]) => {
     setS({ ...s, [key]: value });
+    setSaved(false);
+    setTest(null);
+  };
+
+  const withKey = providersWithKey(s);
+
+  /** Restores the key, model and fallback saved for that provider; what was typed for the old one is kept. */
+  const changeProvider = (p: ProviderId) => {
+    setS(switchProvider(s, p));
     setSaved(false);
     setTest(null);
   };
@@ -80,10 +90,11 @@ export function SettingsPage() {
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2">
           <Field label="Provider">
-            <Select value={s.provider} onChange={(e) => update('provider', e.target.value as ProviderId)}>
+            <Select value={s.provider} onChange={(e) => changeProvider(e.target.value as ProviderId)}>
               {(Object.keys(PROVIDER_LABELS) as ProviderId[]).map((p) => (
                 <option key={p} value={p}>
                   {PROVIDER_LABELS[p]}
+                  {withKey.has(p) ? ' — key saved' : ''}
                 </option>
               ))}
             </Select>
@@ -101,7 +112,7 @@ export function SettingsPage() {
           <Field
             label="API key"
             className="sm:col-span-2"
-            hint="Stored only in this browser (chrome.storage.local). Set a spending limit on the key at your provider."
+            hint="Stored only in this browser (chrome.storage.local), one per provider — switching providers brings back that provider's key. Set a spending limit on the key at your provider."
           >
             <div className="flex gap-2">
               <Input

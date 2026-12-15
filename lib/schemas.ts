@@ -220,6 +220,9 @@ export const settingsSchema = z.object({
   model: z.string().default(''),
   fallbackModel: z.string().optional(),
   apiKey: z.string().default(''),
+  perProvider: z
+    .partialRecord(z.enum(providerIds), z.object({ apiKey: z.string(), model: z.string(), fallbackModel: z.string().optional() }))
+    .optional(),
   autoFillThreshold: unit.default(DEFAULT_THRESHOLDS.autoFill),
   suggestThreshold: unit.default(DEFAULT_THRESHOLDS.suggest),
   llmConfidenceThreshold: unit.default(DEFAULT_THRESHOLDS.llmConfidence),
