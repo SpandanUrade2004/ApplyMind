@@ -11,7 +11,7 @@ import { parseProfileJson } from '@/lib/profile';
 import { classifyFieldsPrompt, draftOpenAnswersPrompt } from '@/lib/prompts';
 import { assertNoPII } from '@/lib/redact';
 import { settingsSchema } from '@/lib/schemas';
-import { classifyCaseSchema, draftCaseSchema, PASS_RATE, passRate, scoreClassify, scoreDraft, withIdentity, type CaseResult } from './score';
+import { classifyCaseSchema, draftCaseSchema, PASS_RATE, passRate, scoreClassify, scoreDraft, withIdentity, type CaseResult, type DraftCase } from './score';
 
 const load = (f: string) => JSON.parse(readFileSync(`tests/model-cases/${f}.json`, 'utf8')) as unknown;
 const env = process.env;
@@ -23,17 +23,29 @@ function report(text: string): void {
   console.log(`\n${text}\n(also saved to ${REPORT})\n`);
 }
 const PAUSE_MS = Number(env.TEST_PAUSE_MS ?? 4000); // free tiers allow only a few requests a minute
-const pause = () => new Promise((r) => setTimeout(r, PAUSE_MS));
+/** Free tiers pause a key for about a minute after a burst: wait it out instead of failing the cases. */
+const BUSY_WAIT_MS = Number(env.TEST_BUSY_WAIT_MS ?? 65_000);
+const BUSY_TRIES = 6;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** The runner prints why a whole call failed for every case it carried: those count as failures, not skips. */
-async function run<O>(call: () => Promise<TaskResult<O>>): Promise<TaskResult<O>> {
-  const res = await call();
-  await pause();
+async function patiently<T extends { ok: boolean }>(what: string, call: () => Promise<T>, isBusy: (r: T) => boolean): Promise<T> {
+  for (let i = 1; ; i++) {
+    const res = await call();
+    if (!isBusy(res) || i === BUSY_TRIES) return res;
+    process.stderr.write(`  ${what}: provider limit reached, waiting ${Math.round(BUSY_WAIT_MS / 1000)} s (${i}/${BUSY_TRIES - 1})…\n`);
+    await sleep(BUSY_WAIT_MS);
+  }
+}
+
+async function run<O>(what: string, call: () => Promise<TaskResult<O>>): Promise<TaskResult<O>> {
+  const res = await patiently(what, call, (r) => !r.ok && r.reason === 'busy');
+  process.stderr.write(`  ${what}: ${res.ok ? 'answered' : 'failed'}\n`);
+  await sleep(PAUSE_MS);
   return res;
 }
 
 describe('model cases (live provider)', () => {
-  it('passes at least 90%', { timeout: 20 * 60_000 }, async () => {
+  it('passes at least 90%', { timeout: 60 * 60_000 }, async () => {
     const settings = settingsSchema.parse({
       provider: env.TEST_PROVIDER as ProviderId,
       model: env.TEST_MODEL ?? '',
@@ -49,7 +61,7 @@ describe('model cases (live provider)', () => {
     const ctx = { settings, identity };
 
     // A wrong key, model id or stopped server would fail all 47 cases the same way: say so once instead.
-    const hello = await testConnection(settings);
+    const hello = await patiently('connection check', () => testConnection(settings), (h) => !h.ok && / is busy right now/.test(h.error));
     if (!hello.ok) {
       const raw = (await db.requestLog.toArray()).at(-1)?.error ?? '';
       report(`NOT RUN — ${settings.provider} · ${settings.model}\n${hello.error}\n${raw}`);
@@ -63,16 +75,26 @@ describe('model cases (live provider)', () => {
       const fields = batch.map(({ id, label, kind, helperText, options }) => ({
         fieldId: id, label, kind, ...(helperText ? { helperText } : {}), ...(options ? { options } : {}),
       }));
-      const res = await run(() => runTask(classifyFieldsPrompt, { fields, allowedTypes: LLM_CLASSIFIABLE_FIELD_TYPES }, ctx));
+      const res = await run(`classify ${i + 1}–${i + batch.length} of ${cases.length}`, () => runTask(classifyFieldsPrompt, { fields, allowedTypes: LLM_CLASSIFIABLE_FIELD_TYPES }, ctx));
       classifyResults.push(...(res.ok ? scoreClassify(batch, res.output) : batch.map((c) => ({ id: c.id, pass: false, why: res.error }))));
     }
 
     const draftResults: CaseResult[] = [];
+    // Like the app: one request for all questions that share the same facts and job summary.
+    const groups = new Map<string, DraftCase[]>();
     for (const raw of draftCaseSchema.array().parse(load('draft_open_answers'))) {
       const c = withIdentity(raw, identity);
-      const question = { fieldId: c.id, label: c.label, ...(c.maxLength ? { maxLength: c.maxLength } : {}), ...(c.pastAnswers ? { pastAnswers: c.pastAnswers } : {}) };
-      const res = await run(() => runTask(draftOpenAnswersPrompt, { questions: [question], facts: c.facts, ...(c.jdSummary ? { jdSummary: c.jdSummary } : {}) }, ctx));
-      draftResults.push(res.ok ? scoreDraft(c, res.output) : { id: c.id, pass: false, why: res.error });
+      const key = JSON.stringify([c.facts, c.jdSummary ?? '']);
+      groups.set(key, [...(groups.get(key) ?? []), c]);
+    }
+    let g = 0;
+    for (const group of groups.values()) {
+      const { facts, jdSummary } = group[0]!;
+      const questions = group.map((c) => ({
+        fieldId: c.id, label: c.label, ...(c.maxLength ? { maxLength: c.maxLength } : {}), ...(c.pastAnswers ? { pastAnswers: c.pastAnswers } : {}),
+      }));
+      const res = await run(`drafts ${++g} of ${groups.size}`, () => runTask(draftOpenAnswersPrompt, { questions, facts, ...(jdSummary ? { jdSummary } : {}) }, ctx));
+      draftResults.push(...group.map((c) => (res.ok ? scoreDraft(c, res.output) : { id: c.id, pass: false, why: res.error })));
     }
 
     const logs = await db.requestLog.toArray();
