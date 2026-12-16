@@ -2,6 +2,7 @@
 import { browser } from 'wxt/browser';
 import type { CapturedField } from './answers';
 import type { FillCounts, FillDecision } from './matcher';
+import type { ApplySession, PageMetrics } from './metrics';
 import type { FieldKind, ScannedField } from './types';
 
 export type TestConnectionResult = { ok: true; durationMs: number; reply: string } | { ok: false; error: string };
@@ -22,7 +23,21 @@ export interface PageContext {
 }
 
 /** What one frame's content script returns from `window.__applymind.fill()`. */
-export type FrameFillResult = ({ ok: true; url: string; items: FillReportItem[] } & PageContext) | Fail;
+export type FrameFillResult = ({ ok: true; url: string; items: FillReportItem[]; page: PageReport } & PageContext) | Fail;
+
+/** One page load's metrics, sent with every flush. */
+export interface PageReport {
+  pageId: string;
+  metrics: PageMetrics;
+  /** Company / role read from the page itself. */
+  job: { company?: string; role?: string };
+}
+
+/**
+ * Why values are sent: 'submit' = the application was sent (logs it); 'click' = some other button (saves
+ * answers only); 'pagehide' = leaving the page, e.g. to the form's next section.
+ */
+export type FlushTrigger = 'submit' | 'click' | 'pagehide';
 
 export type EditAction = 'accept' | 'clear' | 'set';
 export type EditResult = { ok: true; value: string } | { ok: false; error: string; missing?: boolean };
@@ -36,6 +51,7 @@ export interface ContentApi {
   revert: () => Promise<number>;
   /** Latest tracked values not yet saved; marks them saved. */
   snapshot: () => CapturedField[];
+  report: () => PageReport & { url: string };
   edit: (fieldId: string, action: EditAction, value?: string) => Promise<EditResult>;
 }
 
@@ -71,9 +87,11 @@ export interface MessageMap {
   /** Dashboard: embed answers saved without an embedding (or all, after a model change). */
   reembedAnswers: { req: { all: boolean }; res: { ok: true; embedded: number } | Fail };
   /** From the content script on submit / pagehide. */
-  saveAnswers: { req: { url: string; entries: CapturedField[]; trigger: 'submit' | 'pagehide' | 'button' }; res: SaveAnswersResult };
+  saveAnswers: { req: { url: string; entries: CapturedField[]; trigger: FlushTrigger; page: PageReport }; res: SaveAnswersResult };
   /** From the side panel's Save answers button. */
   saveAnswersTab: { req: { tabId?: number }; res: SaveAnswersResult };
+  /** Side panel's "Mark as applied", for sites whose submit button is not recognised. */
+  logApplicationTab: { req: { tabId?: number }; res: { ok: true; company: string; role: string } | Fail };
   editField: { req: { tabId: number; fieldId: string; action: EditAction; value?: string }; res: EditResult };
   // → offscreen document (section 10)
   embed: { req: { texts: string[] }; res: { ok: true; vectors: number[][] } | Fail };
@@ -101,4 +119,7 @@ export function isMessage(value: unknown): value is Message {
 }
 
 export const fillStateKey = (tabId: number) => `fill:${tabId}`;
+/** The application being filled in a tab; survives page loads (multi-page forms). */
+export const applyKey = (tabId: number) => `apply:${tabId}`;
+export type { ApplySession };
 export const stageKey = (tabId: number) => `stage:${tabId}`;

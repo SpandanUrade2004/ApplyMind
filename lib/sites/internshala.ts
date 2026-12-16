@@ -26,5 +26,6 @@ export const internshalaAdapter: SiteAdapter = {
     const { text, required } = stripRequiredMarker(raw);
     return { label: text, required };
   },
+  job: { company: '.easy_apply_meta .company-name', role: '.easy_apply_meta .job-internship-name' },
   jdSelector: '.internship_details, .detail_view',
 };

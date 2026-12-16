@@ -15,12 +15,13 @@ import { ProfilePage } from './pages/ProfilePage';
 import { RequestLogPage } from './pages/RequestLogPage';
 import { AnswerBankPage } from './pages/AnswerBankPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { TrackerPage } from './pages/TrackerPage';
 import { Placeholder } from './pages/Placeholder';
 
 type Route = 'tracker' | 'answers' | 'profile' | 'resumes' | 'insights' | 'sent' | 'settings';
 
 const NAV: Array<{ id: Route; label: string; icon: ComponentType<{ className?: string }>; page: ComponentType }> = [
-  { id: 'tracker', label: 'Tracker', icon: KanbanSquare, page: () => <Placeholder title="Tracker" week={6} /> },
+  { id: 'tracker', label: 'Tracker', icon: KanbanSquare, page: TrackerPage },
   { id: 'answers', label: 'Answer bank', icon: BookOpenText, page: AnswerBankPage },
   { id: 'profile', label: 'Profile', icon: UserRound, page: ProfilePage },
   { id: 'resumes', label: 'Resumes', icon: FileText, page: () => <Placeholder title="Resumes" week={8} /> },

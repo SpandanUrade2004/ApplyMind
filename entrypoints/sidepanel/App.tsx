@@ -2,7 +2,7 @@
 // review list with accept / edit / clear. Pin JD / Tailor resume arrive in weeks 7 and 8.
 import { useCallback, useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
-import { Ban, Check, CheckCircle2, LayoutDashboard, Loader2, Pencil, Pin, RotateCcw, Save, Wand2, X } from 'lucide-react';
+import { Ban, Check, CheckCircle2, ClipboardCheck, LayoutDashboard, Loader2, Pencil, Pin, RotateCcw, Save, Wand2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/form';
@@ -119,6 +119,14 @@ export default function App() {
     else setInfo(`Saved ${res.created} new answer${res.created === 1 ? '' : 's'}, updated ${res.updated}.`);
   }
 
+  async function markApplied() {
+    if (!tab) return;
+    setError(null);
+    const res = await sendMessage('logApplicationTab', { tabId: tab.id });
+    if (!res.ok) setError(res.error);
+    else setInfo(`Logged in the Tracker: ${[res.role, res.company].filter(Boolean).join(' at ') || 'company and role not found, add them there'}.`);
+  }
+
   async function edit(item: FillReportItem, action: EditAction, value?: string) {
     if (!tab) return;
     const res = await sendMessage('editField', { tabId: tab.id, fieldId: item.fieldId, action, ...(value !== undefined ? { value } : {}) });
@@ -175,6 +183,15 @@ export default function App() {
         </Button>
         <Button variant="outline" disabled title="Arrives in week 7">
           <Pin /> Pin JD
+        </Button>
+        <Button
+          variant="outline"
+          className="col-span-2"
+          onClick={() => void markApplied()}
+          disabled={busy || !tab}
+          title="Submitting is logged by itself; use this if it did not show up in the Tracker"
+        >
+          <ClipboardCheck /> Mark as applied
         </Button>
         <Button variant="ghost" className="col-span-2" onClick={() => void toggleSite()} disabled={!tab}>
           <Ban /> {siteDisabled ? 'Enable on this site' : 'Disable on this site'}

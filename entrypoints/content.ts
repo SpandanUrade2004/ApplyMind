@@ -12,13 +12,18 @@ import {
   type EditAction,
   type EditResult,
   type FillReportItem,
+  type FlushTrigger,
   type FrameFillResult,
+  type PageReport,
 } from '@/lib/messages';
+import { readJobInfo } from '@/lib/jobInfo';
 import type { FillDecision } from '@/lib/matcher';
+import { isApplyButton } from '@/lib/metrics';
 import { currentValueOf, scan, type FieldHandle } from '@/lib/scanner';
 import { pickAdapter } from '@/lib/sites';
 import { EditTracker } from '@/lib/tracker';
 import type { ScannedField } from '@/lib/types';
+import { newId } from '@/lib/utils';
 
 declare global {
   interface Window {
@@ -30,6 +35,13 @@ const filler = new Filler();
 const tracker = new EditTracker();
 let handles = new Map<string, FieldHandle>();
 let scannedForEdits = false;
+
+/** Identifies this page load, so metrics of multi-page forms and iframes add up without double counting. */
+const pageId = newId();
+
+function pageReport(): PageReport {
+  return { pageId, metrics: tracker.metrics(), job: readJobInfo(document, pickAdapter(location.href)) };
+}
 
 function tooltipFor(item: FillReportItem): string {
   if (item.status === 'needs_you') return item.note ?? 'needs you';
@@ -62,7 +74,7 @@ async function fill(): Promise<FrameFillResult> {
   const scanned = scan(document, pickAdapter(url));
   handles = scanned.handles;
   const { fields } = scanned;
-  if (!fields.length) return { ok: true, url, items: [] };
+  if (!fields.length) return { ok: true, url, items: [], page: pageReport() };
   const frame = window === window.top ? 'top' : location.host;
   const kinds = new Map(fields.map((f) => [f.fieldId, f.kind]));
 
@@ -73,12 +85,12 @@ async function fill(): Promise<FrameFillResult> {
   tracker.register(fields, handles, items);
 
   // Steps 2–4: answer bank, then one AI call for what is left; apply only the fields that changed.
-  if (!items.some((i) => i.status === 'needs_you')) return { ok: true, url, items };
+  if (!items.some((i) => i.status === 'needs_you')) return { ok: true, url, items, page: pageReport() };
   const ai = await sendMessage('matchRest', { fields, decisions: rules.decisions, url }).catch((e: unknown) => ({
     ok: false as const,
     error: e instanceof Error ? e.message : String(e),
   }));
-  if (!ai?.ok) return { ok: true, url, items, aiNote: ai?.error ?? 'The answer bank / AI step did not answer — unknown questions were left for you.' };
+  if (!ai?.ok) return { ok: true, url, items, page: pageReport(), aiNote: ai?.error ?? 'The answer bank / AI step did not answer — unknown questions were left for you.' };
   items = await applyChanged(items, ai.decisions, kinds, frame, false);
   tracker.register(fields, handles, items);
   let context = { company: ai.company, role: ai.role, aiNote: ai.aiNote };
@@ -103,7 +115,7 @@ async function fill(): Promise<FrameFillResult> {
       context = { ...context, aiNote: [context.aiNote, error].filter(Boolean).join(' ') };
     }
   }
-  return { ok: true, url, items, ...context };
+  return { ok: true, url, items, page: pageReport(), ...context };
 }
 
 /**
@@ -153,11 +165,13 @@ async function edit(fieldId: string, action: EditAction, value?: string): Promis
   return { ok: true, value: currentValueOf(h) };
 }
 
-function flush(trigger: 'submit' | 'pagehide'): void {
+function flush(trigger: FlushTrigger): void {
+  if (!tracker.size) return;
   const entries = tracker.snapshot();
-  if (!entries.length) return;
+  // A submit or page change counts for the application log even when every answer was saved before.
+  if (!entries.length && trigger === 'click') return;
   tracker.markFlushed(entries);
-  void sendMessage('saveAnswers', { url: location.href, entries, trigger }).catch(() => undefined);
+  void sendMessage('saveAnswers', { url: location.href, entries, trigger, page: pageReport() }).catch(() => undefined);
 }
 
 const SUBMIT_LIKE = /\b(submit|apply|send|finish|done)\b/i;
@@ -177,14 +191,16 @@ function startTracking(): void {
   };
   document.addEventListener('input', onEdit, true);
   document.addEventListener('change', onEdit, true);
-  document.addEventListener('submit', () => flush('submit'), true);
+  document.addEventListener('submit', (ev) => flush(tracker.ownsForm(ev.target) ? 'submit' : 'click'), true);
   document.addEventListener(
     'click',
     (ev) => {
       const t = ev.target instanceof Element ? ev.target.closest('button, input[type="submit"], [role="button"]') : null;
       if (!t) return;
       const text = (t instanceof HTMLInputElement ? t.value : t.textContent) ?? '';
-      if ((t instanceof HTMLButtonElement && t.type === 'submit') || t instanceof HTMLInputElement || SUBMIT_LIKE.test(text)) flush('submit');
+      if ((t instanceof HTMLButtonElement && t.type === 'submit') || t instanceof HTMLInputElement || SUBMIT_LIKE.test(text)) {
+        flush(isApplyButton(text) ? 'submit' : 'click');
+      }
     },
     true,
   );
@@ -200,7 +216,12 @@ export default defineContentScript({
     if (window.__applymind) return;
     window.__applymind = {
       fill: () => fill().catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) })),
-      revert: () => filler.revertAll(),
+      revert: async () => {
+        const n = await filler.revertAll();
+        tracker.forgetFills();
+        return n;
+      },
+      report: () => ({ ...pageReport(), url: location.href }),
       snapshot: () => {
         const entries = tracker.snapshot();
         tracker.markFlushed(entries);

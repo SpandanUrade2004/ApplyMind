@@ -12,6 +12,8 @@ export interface SiteAdapter {
   describe?: (el: Element) => FieldDescription | undefined;
   /** Key used to group ARIA checkboxes that belong to one question. */
   checkboxGroupKey?: (el: Element) => Element | undefined;
+  /** Selectors for the company and role this form is for (application log). */
+  job?: { company?: string; role?: string };
   /** Selector for the main JD text on job pages (used from week 7). */
   jdSelector?: string;
 }

@@ -12,22 +12,28 @@ import { debug } from '@/lib/debug';
 import { isConfigured, runTask, testConnection } from '@/lib/llm';
 import { countDecisions, matchByRules } from '@/lib/matcher';
 import {
+  applyKey,
   fillStateKey,
   isMessage,
   stageKey,
   type EditResult,
   type FillReportItem,
+  type FlushTrigger,
   type FrameFillResult,
   type Message,
   type MessageType,
+  type PageReport,
   type ResponseOf,
   type SaveAnswersResult,
   type TabFillState,
 } from '@/lib/messages';
+import type { JobInfo } from '@/lib/jobInfo';
+import { belongsTo, buildApplication, startSession, withPage, type ApplySession } from '@/lib/metrics';
 import { classifyFieldsPrompt, draftOpenAnswersPrompt } from '@/lib/prompts';
 import { makeRedactor } from '@/lib/redact';
 import { getSettings } from '@/lib/settings';
 import { siteKey } from '@/lib/sites';
+import type { Application } from '@/lib/types';
 import { newId } from '@/lib/utils';
 
 type Sender = Browser.runtime.MessageSender;
@@ -113,6 +119,47 @@ async function markUsed(ids: string[]): Promise<void> {
   });
 }
 
+// ---------- Application log (sections 8.5, 12) ----------
+
+/** Session updates run one at a time: several frames and a click + submit pair can report at once. */
+let applyQueue: Promise<unknown> = Promise.resolve();
+
+function updateSession<T>(tabId: number, work: (s: ApplySession | undefined) => Promise<{ next?: ApplySession; result: T }>): Promise<T> {
+  const run = async () => {
+    const key = applyKey(tabId);
+    const { next, result } = await work((await browser.storage.session.get(key))[key] as ApplySession | undefined);
+    if (next) await browser.storage.session.set({ [key]: next });
+    return result;
+  };
+  const p = applyQueue.then(run, run);
+  applyQueue = p.catch(() => undefined);
+  return p;
+}
+
+/** What the page itself says wins over the AI's reading of the questions. */
+function withNames(s: ApplySession, page?: JobInfo, ai?: JobInfo): ApplySession {
+  const company = page?.company ?? s.company ?? ai?.company;
+  const role = page?.role ?? s.role ?? ai?.role;
+  return { ...s, ...(company ? { company } : {}), ...(role ? { role } : {}) };
+}
+
+async function logApplication(session: ApplySession, now: number): Promise<Application> {
+  const app = buildApplication(session, await db.applications.where('site').equals(siteKey(session.url)).toArray(), now, newId());
+  await db.applications.put(app);
+  return app;
+}
+
+/** Adds a page's counts to the tab's session; a submit also logs the application. Only after a Fill. */
+async function recordFlush(tabId: number, url: string, page: PageReport, trigger: FlushTrigger): Promise<void> {
+  await updateSession(tabId, async (s) => {
+    if (!s || !belongsTo(s, page.pageId, url)) return { result: undefined };
+    const now = Date.now();
+    const next = withNames(withPage(s, page.pageId, page.metrics, now), page.job);
+    if (trigger === 'submit') await logApplication(next, now);
+    return { next, result: undefined };
+  });
+}
+
 async function saveAnswers(url: string, entries: CapturedField[], tabId?: number): Promise<SaveAnswersResult> {
   const profile = await getProfile();
   if (!profile) return { ok: false, error: NO_PROFILE };
@@ -120,7 +167,9 @@ async function saveAnswers(url: string, entries: CapturedField[], tabId?: number
   let company: string | undefined;
   if (tabId !== undefined) {
     const key = fillStateKey(tabId);
-    company = ((await browser.storage.session.get(key))[key] as TabFillState | undefined)?.company;
+    const stored = await browser.storage.session.get([key, applyKey(tabId)]);
+    // The fill state is cleared when the next page loads; the session still knows the company.
+    company = (stored[key] as TabFillState | undefined)?.company ?? (stored[applyKey(tabId)] as ApplySession | undefined)?.company;
   }
   // Embed the questions locally so paraphrases update the same answer; on failure, save now and embed later.
   const emb = await keepAlive(() => embedLabels(entries.map((e) => e.label)));
@@ -243,6 +292,8 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     if (!(await getProfile())) return { ok: false, error: NO_PROFILE };
 
     const startedAt = Date.now();
+    const id = tab.id;
+    await updateSession(id, async (s) => ({ next: startSession(s, tab.url!, startedAt), result: undefined }));
     await setStage(tab.id, 'Scanning the form…');
     let results: Array<{ result?: unknown }>;
     try {
@@ -266,14 +317,22 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     if (!items.length && firstError) return { ok: false, error: firstError };
 
     const aiNote = ok.find((f) => f.aiNote)?.aiNote;
+    const session = await updateSession(id, async (s) => {
+      let next = s ?? startSession(undefined, tab.url!, startedAt);
+      for (const f of ok) {
+        if (f.items.length) next = withPage(next, f.page.pageId, f.page.metrics, Date.now());
+        next = withNames(next, f.page.job, f);
+      }
+      return { next, result: next };
+    });
     const state: TabFillState = {
       url: tab.url!,
       startedAt,
       finishedAt: Date.now(),
       items,
       counts: countDecisions(items),
-      ...(ok.find((f) => f.company)?.company ? { company: ok.find((f) => f.company)!.company } : {}),
-      ...(ok.find((f) => f.role)?.role ? { role: ok.find((f) => f.role)!.role } : {}),
+      ...(session.company ? { company: session.company } : {}),
+      ...(session.role ? { role: session.role } : {}),
       ...(aiNote ? { aiNote } : {}),
     };
     await browser.storage.session.set({ [fillStateKey(tab.id)]: state });
@@ -297,7 +356,36 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     }
   },
 
-  saveAnswers: async ({ url, entries }, sender) => saveAnswers(url, entries, sender.tab?.id),
+  saveAnswers: async ({ url, entries, trigger, page }, sender) => {
+    // Log first: embedding the questions can take seconds and the page is usually closing.
+    if (sender.tab?.id !== undefined) await recordFlush(sender.tab.id, url, page, trigger);
+    return saveAnswers(url, entries, sender.tab?.id);
+  },
+
+  logApplicationTab: async ({ tabId }) => {
+    const tab = await resolveTab(tabId);
+    if (!tab?.id || isRestrictedUrl(tab.url)) return { ok: false, error: 'Open a job application page first.' };
+    let reports: Array<PageReport & { url: string }> = [];
+    try {
+      const results = await browser.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        func: () => window.__applymind?.report(),
+      });
+      reports = results.map((r) => r.result as (PageReport & { url: string }) | undefined).filter((r): r is PageReport & { url: string } => !!r);
+    } catch (e) {
+      debug('logApplicationTab: page not reachable, using the last known counts', e);
+    }
+    return updateSession<ResponseOf<'logApplicationTab'>>(tab.id, async (s) => {
+      if (!s) return { result: { ok: false, error: 'Click Fill on the application form first, then mark it as applied.' } };
+      const now = Date.now();
+      let next = s;
+      for (const r of reports) {
+        if (belongsTo(next, r.pageId, r.url) && r.metrics.fieldsTotal) next = withNames(withPage(next, r.pageId, r.metrics, now), r.job);
+      }
+      const app = await logApplication(next, now);
+      return { next, result: { ok: true, company: app.company, role: app.role } };
+    });
+  },
 
   saveAnswersTab: async ({ tabId }) => {
     const tab = await resolveTab(tabId);
@@ -365,5 +453,5 @@ export default defineBackground(() => {
   browser.tabs.onUpdated.addListener((tabId, info) => {
     if (info.status === 'loading') void browser.storage.session.remove([fillStateKey(tabId), stageKey(tabId)]);
   });
-  browser.tabs.onRemoved.addListener((tabId) => void browser.storage.session.remove([fillStateKey(tabId), stageKey(tabId)]));
+  browser.tabs.onRemoved.addListener((tabId) => void browser.storage.session.remove([fillStateKey(tabId), stageKey(tabId), applyKey(tabId)]));
 });

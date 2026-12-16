@@ -24,5 +24,7 @@ export const googleFormsAdapter: SiteAdapter = {
       required: required || heading.querySelector('[aria-label="Required question"]') !== null,
     };
   },
+  // The form's title is the best local hint of what it is for ("Data Analyst Intern — Application").
+  job: { role: '[role="heading"][aria-level="1"]' },
   checkboxGroupKey: (el) => question(el) ?? undefined,
 };

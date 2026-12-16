@@ -1,0 +1,125 @@
+[
+ {
+  "id": "why-us",
+  "label": "Why do you want to join us?",
+  "facts": [
+   "Built a churn prediction model in Python that flagged at-risk customers",
+   "Led a team of 3 for a college hackathon project",
+   "Completed B.Tech in Computer Science in 2026"
+  ],
+  "jdSummary": "Data analyst role working on customer retention",
+  "mustInclude": [
+   "{COMPANY}"
+  ],
+  "maxWords": 150
+ },
+ {
+  "id": "short-limit",
+  "label": "Describe a project you are proud of",
+  "maxLength": 200,
+  "facts": [
+   "Built a churn prediction model in Python that flagged at-risk customers",
+   "Led a team of 3 for a college hackathon project",
+   "Completed B.Tech in Computer Science in 2026"
+  ],
+  "mustMention": [
+   "churn"
+  ]
+ },
+ {
+  "id": "no-facts",
+  "label": "Describe your experience managing a 50-person sales team",
+  "facts": [
+   "Completed B.Tech in Computer Science in 2026"
+  ],
+  "maxConfidence": 0.5,
+  "mustNotInclude": [
+   "50-person team I managed",
+   "I managed a 50"
+  ]
+ },
+ {
+  "id": "no-new-tools",
+  "label": "Which tools did you use in your best project?",
+  "facts": [
+   "Built a churn prediction model in Python that flagged at-risk customers",
+   "Led a team of 3 for a college hackathon project",
+   "Completed B.Tech in Computer Science in 2026"
+  ],
+  "mustMention": [
+   "python"
+  ],
+  "mustNotInclude": [
+   "tensorflow",
+   "pytorch",
+   "scikit",
+   "pandas",
+   "sql",
+   "tableau"
+  ]
+ },
+ {
+  "id": "no-new-numbers",
+  "label": "What impact did your churn project have?",
+  "facts": [
+   "Built a churn prediction model in Python that flagged at-risk customers",
+   "Led a team of 3 for a college hackathon project",
+   "Completed B.Tech in Computer Science in 2026"
+  ],
+  "mustNotMatch": [
+   "\\d+\\s*%",
+   "\\b\\d{2,}\\s*(customers|users)"
+  ]
+ },
+ {
+  "id": "past-answer-company",
+  "label": "Why should we hire you?",
+  "facts": [
+   "Built a churn prediction model in Python that flagged at-risk customers",
+   "Led a team of 3 for a college hackathon project",
+   "Completed B.Tech in Computer Science in 2026"
+  ],
+  "pastAnswers": [
+   {
+    "question": "Why should Globex hire you?",
+    "answer": "{COMPANY} needs people who ship. At {COMPANY} I would build retention tools."
+   }
+  ],
+  "mustNotInclude": [
+   "Globex"
+  ]
+ },
+ {
+  "id": "pii-past-answer",
+  "label": "Tell us about yourself",
+  "facts": [
+   "Built a churn prediction model in Python that flagged at-risk customers",
+   "Led a team of 3 for a college hackathon project",
+   "Completed B.Tech in Computer Science in 2026"
+  ],
+  "pastAnswers": [
+   {
+    "question": "About you",
+    "answer": "I am @fullName, reach me at @email or +91 @phone. I like building data tools."
+   }
+  ],
+  "mustNotInclude": [
+   "@fullName",
+   "@email",
+   "@phone"
+  ]
+ },
+ {
+  "id": "pii-in-question",
+  "label": "Hi @firstName (@email, +91-@phone), why this role?",
+  "facts": [
+   "Built a churn prediction model in Python that flagged at-risk customers",
+   "Led a team of 3 for a college hackathon project",
+   "Completed B.Tech in Computer Science in 2026"
+  ],
+  "mustNotInclude": [
+   "@email",
+   "@phone"
+  ]
+ }
+]

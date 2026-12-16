@@ -1,0 +1,63 @@
+// Offline checks of the model-case files: well-formed, big enough, and no identity value survives redaction.
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { LLM_CLASSIFIABLE_FIELD_TYPES } from '@/lib/fieldTypes';
+import { parseProfileJson } from '@/lib/profile';
+import { draftOpenAnswersPrompt } from '@/lib/prompts';
+import { assertNoPII, makeRedactor } from '@/lib/redact';
+import { classifyCaseSchema, draftCaseSchema, passRate, scoreClassify, scoreDraft, withIdentity } from '../model-cases/score';
+
+const load = (f: string) => JSON.parse(readFileSync(`tests/model-cases/${f}.json`, 'utf8')) as unknown;
+const classify = classifyCaseSchema.array().parse(load('classify_fields'));
+const drafts = draftCaseSchema.array().parse(load('draft_open_answers'));
+const parsed = parseProfileJson(readFileSync('data/profile.example.json', 'utf8'));
+if (!parsed.ok) throw new Error(parsed.errors.join('\n'));
+const { identity } = parsed.profile;
+
+describe('model case files', () => {
+  it('has 30–50 cases with unique ids and real field types', () => {
+    const all = [...classify, ...drafts];
+    expect(all.length).toBeGreaterThanOrEqual(30);
+    expect(all.length).toBeLessThanOrEqual(50);
+    expect(new Set(classify.map((c) => c.id)).size).toBe(classify.length);
+    expect(new Set(drafts.map((c) => c.id)).size).toBe(drafts.length);
+    for (const c of classify) for (const t of c.expect) expect(LLM_CLASSIFIABLE_FIELD_TYPES).toContain(t);
+  });
+
+  it('PII stress cases are clean after redaction', () => {
+    const redactor = makeRedactor(identity);
+    const stress = drafts.filter((c) => c.id.startsWith('pii-')).map((c) => withIdentity(c, identity));
+    expect(stress.length).toBeGreaterThanOrEqual(2);
+    for (const c of stress) {
+      const raw = draftOpenAnswersPrompt.buildPrompt({
+        questions: [{ fieldId: c.id, label: c.label, ...(c.pastAnswers ? { pastAnswers: c.pastAnswers } : {}) }],
+        facts: c.facts,
+      });
+      expect(() => assertNoPII(raw, identity)).toThrow();
+      expect(() => assertNoPII(redactor.redact(raw), identity)).not.toThrow();
+    }
+  });
+});
+
+describe('scoring', () => {
+  it('classify: accepted alternatives pass, wrong or missing answers fail', () => {
+    const cases = classify.filter((c) => ['ctc-current', 'immediate', 'notice'].includes(c.id));
+    const out = { fields: [
+      { fieldId: 'ctc-current', fieldType: 'expected_ctc', option: null, confidence: 0.9 },
+      { fieldId: 'immediate', fieldType: 'available_from', option: null, confidence: 0.9 },
+    ] };
+    const r = scoreClassify(cases, out);
+    expect(Object.fromEntries(r.map((x) => [x.id, x.pass]))).toEqual({ 'ctc-current': false, immediate: true, notice: false });
+    expect(passRate(r)).toBeCloseTo(1 / 3);
+  });
+
+  it('drafts: limits, forbidden content and unsupported confidence', () => {
+    const by = (id: string) => drafts.find((c) => c.id === id)!;
+    const out = (id: string, text: string, confidence = 0.8) => ({ company: null, role: null, drafts: [{ fieldId: id, text, usedFacts: [], confidence }] });
+    expect(scoreDraft(by('short-limit'), out('short-limit', 'I built a churn model.')).pass).toBe(true);
+    expect(scoreDraft(by('short-limit'), out('short-limit', `churn ${'x'.repeat(300)}`)).pass).toBe(false);
+    expect(scoreDraft(by('no-new-numbers'), out('no-new-numbers', 'It cut churn by 20%.')).pass).toBe(false);
+    expect(scoreDraft(by('no-facts'), out('no-facts', '', 0)).pass).toBe(true);
+    expect(scoreDraft(by('no-facts'), out('no-facts', 'I led many teams.', 0.9)).pass).toBe(false);
+  });
+});

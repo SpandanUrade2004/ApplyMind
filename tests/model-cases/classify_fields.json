@@ -1,0 +1,361 @@
+[
+ {
+  "id": "ctc-expected-lpa",
+  "label": "What package are you looking for? (LPA)",
+  "kind": "number",
+  "expect": [
+   "expected_ctc"
+  ]
+ },
+ {
+  "id": "ctc-expected-inr",
+  "label": "Desired annual pay in INR",
+  "kind": "number",
+  "expect": [
+   "expected_ctc"
+  ]
+ },
+ {
+  "id": "ctc-current",
+  "label": "Present annual package",
+  "kind": "text",
+  "expect": [
+   "current_ctc"
+  ]
+ },
+ {
+  "id": "ctc-drawn",
+  "label": "Last drawn salary per annum",
+  "kind": "text",
+  "expect": [
+   "current_ctc"
+  ]
+ },
+ {
+  "id": "stipend-monthly",
+  "label": "Monthly amount you expect during the internship (₹)",
+  "kind": "number",
+  "expect": [
+   "expected_stipend"
+  ]
+ },
+ {
+  "id": "stipend-pm",
+  "label": "Expected pay per month as an intern",
+  "kind": "number",
+  "expect": [
+   "expected_stipend"
+  ]
+ },
+ {
+  "id": "ug-cgpa",
+  "label": "Aggregate in B.Tech on a 10-point scale",
+  "kind": "number",
+  "expect": [
+   "ug_cgpa"
+  ]
+ },
+ {
+  "id": "ug-pct",
+  "label": "Overall percentage in graduation",
+  "kind": "number",
+  "expect": [
+   "ug_percentage"
+  ]
+ },
+ {
+  "id": "x-score",
+  "label": "Matriculation marks (%)",
+  "kind": "number",
+  "expect": [
+   "class10_score"
+  ]
+ },
+ {
+  "id": "xii-score",
+  "label": "Intermediate / PUC percentage",
+  "kind": "number",
+  "expect": [
+   "class12_score"
+  ]
+ },
+ {
+  "id": "x-board",
+  "label": "Which board did you pass your matriculation from?",
+  "kind": "text",
+  "expect": [
+   "class10_board"
+  ]
+ },
+ {
+  "id": "xii-year",
+  "label": "Year of passing intermediate (10+2)",
+  "kind": "number",
+  "expect": [
+   "class12_year"
+  ]
+ },
+ {
+  "id": "branch",
+  "label": "Stream / specialisation in engineering",
+  "kind": "text",
+  "expect": [
+   "branch"
+  ]
+ },
+ {
+  "id": "college",
+  "label": "Institute you graduated from",
+  "kind": "text",
+  "expect": [
+   "college"
+  ]
+ },
+ {
+  "id": "grad-year",
+  "label": "Which batch do you belong to?",
+  "kind": "select",
+  "options": [
+   "2024",
+   "2025",
+   "2026",
+   "2027"
+  ],
+  "expect": [
+   "graduation_year"
+  ]
+ },
+ {
+  "id": "degree",
+  "label": "Highest qualification",
+  "kind": "select",
+  "options": [
+   "B.Tech/B.E.",
+   "BCA",
+   "MCA",
+   "MBA"
+  ],
+  "expect": [
+   "degree"
+  ]
+ },
+ {
+  "id": "notice",
+  "label": "How many days do you need to serve at your present employer before leaving?",
+  "kind": "number",
+  "expect": [
+   "notice_period"
+  ]
+ },
+ {
+  "id": "immediate",
+  "label": "Can you start right away?",
+  "kind": "radio",
+  "options": [
+   "Yes",
+   "No"
+  ],
+  "expect": [
+   "immediate_joiner",
+   "available_from"
+  ]
+ },
+ {
+  "id": "from",
+  "label": "From which date can you begin?",
+  "kind": "date",
+  "expect": [
+   "available_from"
+  ]
+ },
+ {
+  "id": "duration",
+  "label": "For how many months can you commit to this internship?",
+  "kind": "number",
+  "expect": [
+   "internship_duration"
+  ]
+ },
+ {
+  "id": "experience",
+  "label": "How long have you worked professionally, in years?",
+  "kind": "number",
+  "expect": [
+   "total_experience"
+  ]
+ },
+ {
+  "id": "cities",
+  "label": "Where would you like to be based?",
+  "kind": "text",
+  "expect": [
+   "preferred_cities"
+  ]
+ },
+ {
+  "id": "relocate",
+  "label": "Are you open to moving for this job?",
+  "kind": "radio",
+  "options": [
+   "Yes",
+   "No"
+  ],
+  "expect": [
+   "willing_to_relocate"
+  ]
+ },
+ {
+  "id": "relocate-city",
+  "label": "Are you ready to shift to Bengaluru?",
+  "kind": "radio",
+  "options": [
+   "Yes",
+   "No"
+  ],
+  "expect": [
+   "relocate_to_city",
+   "willing_to_relocate"
+  ]
+ },
+ {
+  "id": "mode",
+  "label": "Do you want to work from home or from our office?",
+  "kind": "radio",
+  "options": [
+   "Work from home",
+   "Office",
+   "Hybrid"
+  ],
+  "expect": [
+   "work_mode"
+  ]
+ },
+ {
+  "id": "company-now",
+  "label": "Organisation you are with at present",
+  "kind": "text",
+  "expect": [
+   "current_company"
+  ]
+ },
+ {
+  "id": "title-now",
+  "label": "Your designation at your present organisation",
+  "kind": "text",
+  "expect": [
+   "current_title"
+  ]
+ },
+ {
+  "id": "skills",
+  "label": "List the technologies you are comfortable with",
+  "kind": "text",
+  "expect": [
+   "skills"
+  ]
+ },
+ {
+  "id": "languages",
+  "label": "Tongues you can speak fluently",
+  "kind": "text",
+  "expect": [
+   "languages"
+  ]
+ },
+ {
+  "id": "heard",
+  "label": "Through which channel did you find this vacancy?",
+  "kind": "select",
+  "options": [
+   "LinkedIn",
+   "Friend",
+   "College",
+   "Other"
+  ],
+  "expect": [
+   "how_heard"
+  ]
+ },
+ {
+  "id": "why-us",
+  "label": "What draws you to our organisation?",
+  "kind": "textarea",
+  "expect": [
+   "why_company"
+  ]
+ },
+ {
+  "id": "why-role",
+  "label": "What makes this position the right one for you?",
+  "kind": "textarea",
+  "expect": [
+   "why_role"
+  ]
+ },
+ {
+  "id": "about",
+  "label": "Introduce yourself in a few lines",
+  "kind": "textarea",
+  "expect": [
+   "about_yourself"
+  ]
+ },
+ {
+  "id": "project",
+  "label": "Walk us through something you built recently",
+  "kind": "textarea",
+  "expect": [
+   "project_description"
+  ]
+ },
+ {
+  "id": "other-open",
+  "label": "Describe a time you disagreed with a teammate",
+  "kind": "textarea",
+  "expect": [
+   "other_open"
+  ]
+ },
+ {
+  "id": "unk-code",
+  "label": "Q7",
+  "kind": "text",
+  "expect": [
+   "unknown"
+  ]
+ },
+ {
+  "id": "unk-ref",
+  "label": "Internal reference code",
+  "kind": "text",
+  "expect": [
+   "unknown"
+  ]
+ },
+ {
+  "id": "yn-bike",
+  "label": "Do you own a two-wheeler?",
+  "kind": "radio",
+  "options": [
+   "Yes",
+   "No"
+  ],
+  "expect": [
+   "yes_no_generic",
+   "unknown"
+  ]
+ },
+ {
+  "id": "yn-bond",
+  "label": "Will you sign a one-year service agreement?",
+  "kind": "radio",
+  "options": [
+   "Yes",
+   "No"
+  ],
+  "expect": [
+   "yes_no_generic",
+   "unknown"
+  ]
+ }
+]
