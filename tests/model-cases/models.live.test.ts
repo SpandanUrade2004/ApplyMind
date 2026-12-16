@@ -1,12 +1,12 @@
 // Runs the model cases against a live provider. Started by `pnpm test:models --provider <id> --model <id>`
 // (scripts/test-models.mjs), with the key in TEST_API_KEY. Uses only the fake example profile.
 import 'fake-indexeddb/auto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { KEY_OPTIONAL_PROVIDERS, type ProviderId } from '@/lib/constants';
 import { db } from '@/lib/db';
 import { LLM_CLASSIFIABLE_FIELD_TYPES } from '@/lib/fieldTypes';
-import { isConfigured, runTask, type TaskResult } from '@/lib/llm';
+import { isConfigured, runTask, testConnection, type TaskResult } from '@/lib/llm';
 import { parseProfileJson } from '@/lib/profile';
 import { classifyFieldsPrompt, draftOpenAnswersPrompt } from '@/lib/prompts';
 import { assertNoPII } from '@/lib/redact';
@@ -16,6 +16,12 @@ import { classifyCaseSchema, draftCaseSchema, PASS_RATE, passRate, scoreClassify
 const load = (f: string) => JSON.parse(readFileSync(`tests/model-cases/${f}.json`, 'utf8')) as unknown;
 const env = process.env;
 const BATCH = 10;
+/** Gitignored (*.local.*). Holds scores and failure reasons, never the key. */
+const REPORT = 'tests/model-cases/results.local.txt';
+function report(text: string): void {
+  writeFileSync(REPORT, `${new Date().toISOString()}\n${text}\n`);
+  console.log(`\n${text}\n(also saved to ${REPORT})\n`);
+}
 const PAUSE_MS = Number(env.TEST_PAUSE_MS ?? 4000); // free tiers allow only a few requests a minute
 const pause = () => new Promise((r) => setTimeout(r, PAUSE_MS));
 
@@ -42,6 +48,14 @@ describe('model cases (live provider)', () => {
     const { identity } = parsed.profile;
     const ctx = { settings, identity };
 
+    // A wrong key, model id or stopped server would fail all 47 cases the same way: say so once instead.
+    const hello = await testConnection(settings);
+    if (!hello.ok) {
+      const raw = (await db.requestLog.toArray()).at(-1)?.error ?? '';
+      report(`NOT RUN — ${settings.provider} · ${settings.model}\n${hello.error}\n${raw}`);
+      throw new Error(`Cases not run: ${hello.error}`);
+    }
+
     const classifyResults: CaseResult[] = [];
     const cases = classifyCaseSchema.array().parse(load('classify_fields'));
     for (let i = 0; i < cases.length; i += BATCH) {
@@ -64,18 +78,18 @@ describe('model cases (live provider)', () => {
     const logs = await db.requestLog.toArray();
     const all = [...classifyResults, ...draftResults];
     const line = (name: string, r: CaseResult[]) => `${name.padEnd(20)} ${r.filter((x) => x.pass).length}/${r.length}  ${(passRate(r) * 100).toFixed(0)}%`;
-    console.log(
+    report(
       [
-        `\nModel cases — ${settings.provider} · ${settings.model}`,
+        `Model cases — ${settings.provider} · ${settings.model}`,
         line('classify_fields', classifyResults),
         line('draft_open_answers', draftResults),
         line('TOTAL', all),
         ...all.filter((r) => !r.pass).map((r) => `  ✗ ${r.id}: ${r.why}`),
-        '',
       ].join('\n'),
     );
     // A leak fails the run whatever the pass rate.
     for (const l of logs) expect(() => assertNoPII(l.promptText, identity)).not.toThrow();
-    expect(passRate(all)).toBeGreaterThanOrEqual(PASS_RATE);
+    const rate = passRate(all);
+    expect(rate, `Passed ${(rate * 100).toFixed(0)}% — the suite needs at least ${PASS_RATE * 100}%`).toBeGreaterThanOrEqual(PASS_RATE);
   });
 });
