@@ -32,3 +32,6 @@ data/*.local.json
 *.local.*
 test-results
 playwright-report
+
+# Backups exported from the dashboard (personal details)
+applymind-backup-*.json

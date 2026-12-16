@@ -1,5 +1,5 @@
 // Settings (section 13.7). Week 1: provider, model, key, thresholds, toggles, Test connection, privacy notes.
-// Export/Import JSON and Clear all data arrive with the week 6 dashboard work.
+// Backup export / restore is in BackupCard; Clear all data arrives with the week 6 dashboard work.
 import { useEffect, useState } from 'react';
 import { Eye, EyeOff, Loader2, PlugZap, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,7 @@ import { sendMessage, type TestConnectionResult } from '@/lib/messages';
 import { providersWithKey, switchProvider } from '@/lib/providerSetup';
 import { getSettings, saveSettings } from '@/lib/settings';
 import type { Settings } from '@/lib/types';
+import { BackupCard } from './BackupCard';
 
 export function SettingsPage() {
   const [s, setS] = useState<Settings | null>(null);
@@ -211,6 +212,14 @@ export function SettingsPage() {
           <Alert variant="error">{test.error}</Alert>
         )
       ) : null}
+
+      <BackupCard
+        onRestored={(next) => {
+          setS(next);
+          setSaved(false);
+          setTest(null);
+        }}
+      />
 
       <Card>
         <CardHeader>

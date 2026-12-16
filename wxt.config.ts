@@ -12,6 +12,15 @@ function ortDistDir(): string {
   return path.dirname(fromTransformers.resolve('onnxruntime-web/webgpu'));
 }
 
+/**
+ * Public key that fixes the extension ID to EXTENSION_ID whatever folder it is loaded from. Without it Chrome derives
+ * the ID from the folder path, and moving the folder loses the saved data. Not a secret: it is only the public half.
+ * APPLYMIND_PATH_ID=1 builds without it, to open data saved under an old path-based ID once more.
+ */
+const EXTENSION_KEY =
+  'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArzVk5LoqfjxCf00eJYvB6vUexV1Sorl9EQL8m+I8bEtfl8s8rxHiGHVnVMRH86ZhzrZq9hCIuzwq6NKflXIpJmoUAgaDB7hiTkb8q0LvCwcF9lxEcnOWp8MgoljbHT6YcFqgR+samiNRMXMnfg7PRF7FeqdbdjOT8lIX1FXGmpCdcTTx8vHAIu2VpL3gktek3T8U0HouZ/4R1R9s+13vu2zHCpTmfoFv3p/U3/EsWGZb94/zkjscNbovAHCnTRIXQpe7ldJQ+6qiMRxAZDCvGs7vqnl5tf8ukXc+vNUWzPiakwXZ/9zVJ5FjcKQWSLw5HkxQScOLv6M7GHJAxRdpPQIDAQAB';
+// EXTENSION_ID: cmegflfinjgmlhpiogmnomokiijcjbfb
+
 // See https://wxt.dev/api/reference/wxt/interfaces/inlineconfig.html
 export default defineConfig({
   modules: ['@wxt-dev/module-react'],
@@ -26,6 +35,7 @@ export default defineConfig({
   }),
   manifest: {
     name: APP_NAME,
+    ...(process.env.APPLYMIND_PATH_ID ? {} : { key: EXTENSION_KEY }),
     description: 'Fill job applications from your own profile and answer bank. You always click Submit.',
     permissions: ['storage', 'unlimitedStorage', 'sidePanel', 'offscreen', 'activeTab', 'scripting', 'tabs'],
     host_permissions: [...TARGET_SITE_MATCHES, ...API_HOST_PERMISSIONS],
