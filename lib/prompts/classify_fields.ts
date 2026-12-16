@@ -94,4 +94,15 @@ export const classifyFieldsPrompt: PromptSpec<ClassifyFieldsInput, ClassifyField
     if (missing.length) problems.push(`missing fieldIds: ${missing.map((f) => f.fieldId).join(', ')}`);
     return problems;
   },
+  salvage: (input, output) => {
+    const byId = new Map(input.fields.map((f) => [f.fieldId, f]));
+    const seen = new Set<string>();
+    const fields = output.fields.flatMap((r) => {
+      const f = byId.get(r.fieldId);
+      if (!f || seen.has(r.fieldId) || !input.allowedTypes.includes(r.fieldType)) return [];
+      seen.add(r.fieldId);
+      return [{ ...r, option: r.option != null && (f.options ?? []).includes(r.option) ? r.option : null }];
+    });
+    return { output: { ...output, fields }, kept: fields.length };
+  },
 };

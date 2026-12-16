@@ -267,6 +267,39 @@ export async function runAiStep(
   runners: AiRunners,
   restore: (text: string) => string,
 ): Promise<AiStepFirst> {
+  return runStep(fields, decisions, plan, profile, settings, withShortIds(fields, runners), restore);
+}
+
+/**
+ * The AI sees f1, f2… instead of page ids: long ids such as "top|#edu-desc-e3799e70-…" are easily mistyped or
+ * skipped by a model. Real ids are put back in the answers.
+ */
+function withShortIds(fields: ScannedField[], runners: AiRunners): AiRunners {
+  const short = new Map(fields.map((f, i) => [f.fieldId, `f${i + 1}`]));
+  const real = new Map([...short].map(([id, s]) => [s, id]));
+  const hide = <T extends { fieldId: string }>(x: T): T => ({ ...x, fieldId: short.get(x.fieldId) ?? x.fieldId });
+  const show = <T extends { fieldId: string }>(x: T): T => ({ ...x, fieldId: real.get(x.fieldId) ?? x.fieldId });
+  return {
+    classify: async (input) => {
+      const res = await runners.classify({ ...input, fields: input.fields.map(hide) });
+      return res.ok ? { ...res, output: { ...res.output, fields: res.output.fields.map(show) } } : res;
+    },
+    drafts: async (input) => {
+      const res = await runners.drafts({ ...input, questions: input.questions.map(hide) });
+      return res.ok ? { ...res, output: { ...res.output, drafts: res.output.drafts.map(show) } } : res;
+    },
+  };
+}
+
+async function runStep(
+  fields: ScannedField[],
+  decisions: FillDecision[],
+  plan: AiPlan,
+  profile: Profile,
+  settings: Pick<Settings, 'provider' | 'llmConfidenceThreshold'>,
+  runners: AiRunners,
+  restore: (text: string) => string,
+): Promise<AiStepFirst> {
   const threshold = settings.llmConfidenceThreshold;
   const draftsRun = plan.drafts ? runners.drafts(plan.drafts) : undefined;
   const classifyRes = plan.classify ? await runners.classify(plan.classify) : undefined;

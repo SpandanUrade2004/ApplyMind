@@ -375,6 +375,8 @@ export async function runTask<I, O>(
   });
   const now = ctx.deps?.now ?? Date.now;
   let feedbackSent: string | undefined;
+  // Best partly valid answer so far: one skipped question must not throw away the rest of the form.
+  let partial: { output: O; kept: number } | undefined;
 
   const res = await callWithRetries<O>(
     settings,
@@ -396,6 +398,8 @@ export async function runTask<I, O>(
       });
       const output = r.object as O;
       const problems = spec.validate?.(input, output) ?? [];
+      const usable = problems.length ? spec.salvage?.(input, output) : undefined;
+      if (usable && usable.kept > (partial?.kept ?? 0)) partial = usable;
       await logRequest({
         ...logBase(modelId, attempt, shapeFeedback),
         responseText: JSON.stringify(output),
@@ -417,7 +421,9 @@ export async function runTask<I, O>(
       });
     },
   );
-  return res.ok ? { ok: true, output: res.value, restore: redactor.restore } : res;
+  if (res.ok) return { ok: true, output: res.value, restore: redactor.restore };
+  const best = partial as { output: O; kept: number } | undefined; // assigned inside the closure above
+  return best ? { ok: true, output: best.output, restore: redactor.restore } : res;
 }
 
 const TEST_PROMPT = 'Reply with the single word: ok';

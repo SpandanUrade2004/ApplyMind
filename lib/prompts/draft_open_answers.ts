@@ -56,6 +56,9 @@ Examples:
 
 Output format: a JSON object {"company":string|null,"role":string|null,"drafts":[{"fieldId":string,"text":string,"usedFacts":string[],"confidence":number}]}.`;
 
+/** Compare facts loosely (case, spacing, trailing punctuation): the check is about invented facts, not formatting. */
+const normFact = (x: string) => x.toLowerCase().replace(/\s+/g, ' ').replace(/[.;,\s]+$/, '').trim();
+
 export const draftOpenAnswersPrompt: PromptSpec<DraftOpenAnswersInput, DraftOpenAnswersOutput> = {
   id: 'draft_open_answers',
   version: '1.2.0',
@@ -81,9 +84,7 @@ export const draftOpenAnswersPrompt: PromptSpec<DraftOpenAnswersInput, DraftOpen
   validate: (input, output) => {
     const problems: string[] = [];
     const byId = new Map(input.questions.map((q) => [q.fieldId, q]));
-    // Compare facts loosely (case, spacing, trailing punctuation): the check is about invented facts, not formatting.
-    const norm = (x: string) => x.toLowerCase().replace(/\s+/g, ' ').replace(/[.;,\s]+$/, '').trim();
-    const facts = new Set(input.facts.map(norm));
+    const facts = new Set(input.facts.map(normFact));
     for (const d of output.drafts) {
       const q = byId.get(d.fieldId);
       if (!q) {
@@ -93,11 +94,25 @@ export const draftOpenAnswersPrompt: PromptSpec<DraftOpenAnswersInput, DraftOpen
       if (q.maxLength && d.text.length > q.maxLength) {
         problems.push(`text for ${d.fieldId} is ${d.text.length} characters; the limit is ${q.maxLength}`);
       }
-      const unknownFacts = d.usedFacts.filter((f) => !facts.has(norm(f)));
+      const unknownFacts = d.usedFacts.filter((f) => !facts.has(normFact(f)));
       if (unknownFacts.length) problems.push(`usedFacts for ${d.fieldId} must be copied exactly from the fact list`);
     }
     const missing = input.questions.filter((q) => !output.drafts.some((d) => d.fieldId === q.fieldId));
     if (missing.length) problems.push(`missing fieldIds: ${missing.map((q) => q.fieldId).join(', ')}`);
     return problems;
+  },
+  // Too long or built on facts that were not given: that draft is dropped, the others are kept.
+  salvage: (input, output) => {
+    const byId = new Map(input.questions.map((q) => [q.fieldId, q]));
+    const facts = new Set(input.facts.map(normFact));
+    const seen = new Set<string>();
+    const drafts = output.drafts.filter((d) => {
+      const q = byId.get(d.fieldId);
+      if (!q || seen.has(d.fieldId) || (q.maxLength && d.text.length > q.maxLength)) return false;
+      if (d.usedFacts.some((f) => !facts.has(normFact(f)))) return false;
+      seen.add(d.fieldId);
+      return true;
+    });
+    return { output: { ...output, drafts }, kept: drafts.length };
   },
 };

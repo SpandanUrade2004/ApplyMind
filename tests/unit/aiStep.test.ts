@@ -320,7 +320,7 @@ describe('runAiStep: classify and drafts in parallel', () => {
   const settingsLite = { provider: 'gemini' as const, llmConfidenceThreshold: 0.8 };
   const classifyOk = async (input: ClassifyFieldsInput) => ({
     ok: true as const,
-    output: { fields: input.fields.map((f) => ({ fieldId: f.fieldId, fieldType: f.fieldId === 'why' ? 'why_company' : 'expected_ctc', option: null, confidence: 0.95 })) },
+    output: { fields: input.fields.map((f) => ({ fieldId: f.fieldId, fieldType: f.label.startsWith('Why') ? 'why_company' : 'expected_ctc', option: null, confidence: 0.95 })) },
     restore: (t: string) => t,
   });
 
@@ -369,5 +369,74 @@ describe('runAiStep: classify and drafts in parallel', () => {
     }, (t) => t);
     expect(called).toBe(false);
     expect(step.drafts).toBeUndefined();
+  });
+});
+
+describe('answers that are only partly valid', () => {
+  const uuid = 'top|#edu-desc-e3799e70-e701-4c2e-98cc-d25beb015ce8';
+  const hiring = 'top|#hiring-manager-message-input';
+  const fields: ScannedField[] = [
+    { fieldId: uuid, kind: 'textarea', label: 'Description', required: false, currentValue: '' },
+    { fieldId: hiring, kind: 'textarea', label: 'Message to the Hiring Manager', required: false, currentValue: '' },
+    { fieldId: 'pkg', kind: 'text', label: 'Desired pay', required: false, currentValue: '' },
+  ];
+  const settings: Settings = {
+    provider: 'custom', model: 'm', apiKey: 'k', autoFillThreshold: 0.85, suggestThreshold: 0.7,
+    llmConfidenceThreshold: 0.8, enabledSites: [], disabledFields: {}, assistMode: true, zdrOnly: false,
+  };
+  const reply = (o: unknown) => ({
+    content: [{ type: 'text' as const, text: JSON.stringify(o) }],
+    finishReason: { unified: 'stop' as const, raw: 'stop' },
+    usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+    warnings: [],
+  });
+
+  it('keeps the answers it got when the model keeps skipping questions, and sends short ids', async () => {
+    const rules = matchByRules(fields, profile).map((d) => ({ ...d, status: 'needs_you' as const, fieldType: undefined, value: undefined }));
+    const plan = planAiStep(fields, rules, profile)!;
+    const classifyModel = new MockLanguageModelV4({
+      // Skips f1 and f2 both times, as in the reported failure.
+      doGenerate: async () => reply({ fields: [{ fieldId: 'f3', fieldType: 'expected_ctc', option: null, confidence: 0.95 }] }),
+    });
+    const draftModel = new MockLanguageModelV4({
+      doGenerate: async () => reply({ company: null, role: null, drafts: [{ fieldId: 'f2', text: 'Hello, I would like to apply.', usedFacts: [], confidence: 0.7 }] }),
+    });
+    const ctx = { settings, identity: profile.identity };
+    const step = await runAiStep(fields, rules, plan, profile, settings, {
+      classify: (i) => runTask(classifyFieldsPrompt, i, { ...ctx, model: classifyModel }),
+      drafts: (i) => runTask(draftOpenAnswersPrompt, i, { ...ctx, model: draftModel }),
+    }, (t) => t);
+    expect(classifyModel.doGenerateCalls).toHaveLength(2); // still asks once more for the missing ones
+    const sent = JSON.stringify(classifyModel.doGenerateCalls[0]!.prompt);
+    expect(sent).not.toContain('e3799e70');
+    expect(sent).toContain('f1');
+
+    const final = await step.drafts!;
+    const by = (id: string) => final.decisions.find((d) => d.fieldId === id)!;
+    expect(by('pkg')).toMatchObject({ status: 'filled', fieldType: 'expected_ctc' });
+    expect(by(hiring)).toMatchObject({ status: 'suggested', value: 'Hello, I would like to apply.' });
+    expect(by(uuid).status).toBe('needs_you');
+    expect(final.notes).toEqual([]);
+  });
+
+  it('salvage never lets invalid entries through', () => {
+    const c = classifyFieldsPrompt.salvage!(
+      { fields: [{ fieldId: 'f1', label: 'Mode', kind: 'select', options: ['Remote'] }, { fieldId: 'f2', label: 'X', kind: 'text' }], allowedTypes: ['work_mode'] },
+      { fields: [
+        { fieldId: 'f1', fieldType: 'work_mode', option: 'Invented', confidence: 0.9 },
+        { fieldId: 'f2', fieldType: 'email', option: null, confidence: 0.9 },
+        { fieldId: 'zz', fieldType: 'work_mode', option: null, confidence: 0.9 },
+      ] },
+    );
+    expect(c).toEqual({ kept: 1, output: { fields: [{ fieldId: 'f1', fieldType: 'work_mode', option: null, confidence: 0.9 }] } });
+    const d = draftOpenAnswersPrompt.salvage!(
+      { questions: [{ fieldId: 'f1', label: 'a' }, { fieldId: 'f2', label: 'b', maxLength: 5 }, { fieldId: 'f3', label: 'c' }], facts: ['Built X'] },
+      { company: null, role: null, drafts: [
+        { fieldId: 'f1', text: 'Led 50 people', usedFacts: ['Led 50 people'], confidence: 0.9 },
+        { fieldId: 'f2', text: 'far too long', usedFacts: [], confidence: 0.9 },
+        { fieldId: 'f3', text: 'I built X.', usedFacts: ['built x.'], confidence: 0.9 },
+      ] },
+    );
+    expect(d.output.drafts.map((x) => x.fieldId)).toEqual(['f3']);
   });
 });
