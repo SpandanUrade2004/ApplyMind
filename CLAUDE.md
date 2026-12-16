@@ -696,7 +696,8 @@ Claude Code: tick items as they are completed and note anything left over.
   - Left over: Assist mode (multi-step forms) moves to v2 — Naukri is not one of the first two sites (section 8.6 / week 4 note).
 - [ ] Week 5 — Metrics and MVP gate — code done 2026-12-16 (typecheck clean, 294 unit tests, 7 e2e tests). Waiting on the user: model cases ≥ 90% on 2 providers (live keys), and 10 real applications with a median fill time under 10 minutes.
   - Done: `metrics.ts`, application logging on submit / Mark as applied, `jobInfo.ts`, Tracker list with the MVP gate, model-case files + scoring + `pnpm test:models`.
-  - Left over: fix whatever the live model-case runs show.
+  - Model cases, run 1 of 2 (2026-12-16): gemini-robotics-er-2-preview (Google, through FreeLLMAPI) 47/47, no identity value in any prompt. Run 2 must be a model from another company (e.g. Llama on Groq): the same Google model family through another route does not test cross-model consistency.
+  - Left over: the second model-case run, and fixing whatever it shows.
 - [ ] Week 6 — Dashboard
 - [ ] Week 7 — JD and matching
 - [ ] Week 8 — Tailoring and export
