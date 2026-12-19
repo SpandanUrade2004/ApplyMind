@@ -4,7 +4,8 @@
 //   the chain; the first one that streams wins and the other is cancelled;
 // - circuit breaker: models that keep failing are skipped for a while.
 // Redaction, assertNoPII, the deterministic validator and the request log work exactly as in runTask.
-import { streamObject, type JSONValue, type LanguageModel } from 'ai';
+import { streamObject, streamText, type JSONValue, type LanguageModel } from 'ai';
+import { failedGeneration, isJsonRejection, parseWithSchema, TEXT_MODE_NOTE } from './jsonMode';
 import { breakerKey, type CircuitBreaker } from './breaker';
 import { PROVIDER_LABELS } from './constants';
 import {
@@ -88,6 +89,8 @@ export async function draftQuestion(
     let last: { error: string; reason: 'provider' | 'invalid' | 'busy' } = { error: `${name} did not draft an answer.`, reason: 'provider' };
     const runs = new Map<number, { cancel: () => void }>();
     const counted = new Set<string>();
+    /** Models whose provider rejected their JSON: asked in plain-text JSON from then on. */
+    const textMode = new Set<string>();
 
     const finish = (r: TaskResult<DraftOpenAnswersOutput>) => {
       if (settled) return;
@@ -138,6 +141,10 @@ export async function draftQuestion(
           await deps.breaker?.failure(key(modelId));
         }
         if (options && isThinkingRejection(end.err)) return start(modelId, feedback, lowerThinking(options));
+        if (isJsonRejection(end.err) && !textMode.has(modelId)) {
+          textMode.add(modelId);
+          return start(modelId, feedback, options); // same model, plain-text JSON
+        }
         last = { error: end.message, reason: transient && !end.timedOut ? 'busy' : 'provider' };
         // Only one model and it is busy: wait as the provider asks (≤ 5 s), then try it once more.
         if (transient && !end.timedOut && !queue.length && !runs.size && !sameRetried) {
@@ -186,11 +193,47 @@ export async function draftQuestion(
           ...extra,
         });
 
+      const accept = async (output: DraftOpenAnswersOutput): Promise<AttemptEnd> => {
+        const problems = spec.validate?.(sent, output) ?? [];
+        await log({ responseText: JSON.stringify(output), ok: problems.length === 0, ...(problems.length ? { error: problems.join('; ') } : {}) });
+        return problems.length ? { kind: 'invalid', problem: problems.join('; ') } : { kind: 'ok', value: output };
+      };
       const done = (async (): Promise<AttemptEnd> => {
         resetIdle();
         try {
           const temperature = temperatureFor(s);
           const model = deps.models?.[modelId] ?? getModel(s, deps.fetch);
+          if (textMode.has(modelId)) {
+            const t = streamText({
+              model,
+              system: spec.system,
+              prompt: promptFor(feedback) + TEXT_MODE_NOTE,
+              ...(temperature !== undefined ? { temperature } : {}),
+              maxRetries: 0,
+              abortSignal: controller.signal,
+              ...(options ? { providerOptions: options } : {}),
+              onError: () => undefined,
+            });
+            let text = '';
+            for await (const part of t.fullStream) {
+              if (part.type === 'error') throw part.error;
+              if (part.type === 'text-delta') {
+                if (firstChunkMs === undefined) {
+                  firstChunkMs = now() - started;
+                  onFirst();
+                }
+                text += part.text;
+                resetIdle();
+              }
+            }
+            if (stop) throw new Error(stop);
+            try {
+              return await accept(parseWithSchema(text, spec.schema));
+            } catch (e) {
+              await log({ responseText: text, error: (e as Error).message });
+              return { kind: 'invalid', problem: (e as Error).message };
+            }
+          }
           const result = streamObject({
             model,
             schema: spec.schema,
@@ -213,11 +256,17 @@ export async function draftQuestion(
             }
           }
           if (stop) throw new Error(stop);
-          const output = await result.object;
-          const problems = spec.validate?.(sent, output) ?? [];
-          await log({ responseText: JSON.stringify(output), ok: problems.length === 0, ...(problems.length ? { error: problems.join('; ') } : {}) });
-          return problems.length ? { kind: 'invalid', problem: problems.join('; ') } : { kind: 'ok', value: output };
+          return await accept(await result.object);
         } catch (err) {
+          // The provider rejected the model's JSON: the rejected answer may still pass our own schema.
+          const rejected = !stop && isJsonRejection(err) ? failedGeneration(err) : undefined;
+          if (rejected) {
+            try {
+              return await accept(parseWithSchema(rejected, spec.schema));
+            } catch {
+              // not usable: falls through to plain-text JSON mode below
+            }
+          }
           if (stop === 'cancel') {
             await log({ cancelled: true, error: 'Stopped: another model answered first.' });
             return { kind: 'cancelled' };

@@ -10,6 +10,7 @@ import { db } from './db';
 import type { TestConnectionResult } from './messages';
 import type { PromptSpec } from './prompts/types';
 import { breakerKey, type CircuitBreaker } from './breaker';
+import { failedGeneration, isJsonRejection, parseWithSchema, TEXT_MODE_NOTE } from './jsonMode';
 import { assertNoPII, makeRedactor, PIILeakError } from './redact';
 import type { Profile, PromptTaskId, RequestLogEntry, Settings } from './types';
 import { newId } from './utils';
@@ -397,6 +398,8 @@ export async function runTask<I, O>(
   });
   const now = ctx.deps?.now ?? Date.now;
   let feedbackSent: string | undefined;
+  /** Models whose provider rejected their JSON: asked in plain-text JSON for the rest of this call. */
+  const textMode = new Set<string>();
   // Best partly valid answer so far: one skipped question must not throw away the rest of the form.
   let partial: { output: O; kept: number } | undefined;
 
@@ -406,19 +409,41 @@ export async function runTask<I, O>(
     async ({ model, modelId, attempt, signal, providerOptions, shapeFeedback }) => {
       feedbackSent = shapeFeedback;
       const started = now();
-      const r = await generateObject({
+      const temperature = temperatureFor({ provider: settings.provider, model: modelId });
+      const common = {
         model,
-        schema: spec.schema,
         system: spec.system,
-        prompt: promptFor(shapeFeedback),
-        ...(temperatureFor({ provider: settings.provider, model: modelId }) !== undefined
-          ? { temperature: temperatureFor({ provider: settings.provider, model: modelId }) }
-          : {}),
+        ...(temperature !== undefined ? { temperature } : {}),
         maxRetries: 0,
         abortSignal: signal,
         ...(providerOptions ? { providerOptions } : {}),
-      });
-      const output = r.object as O;
+      };
+      let output: O;
+      if (textMode.has(modelId)) {
+        const t = await generateText({ ...common, prompt: promptFor(shapeFeedback) + TEXT_MODE_NOTE });
+        output = parseWithSchema(t.text, spec.schema);
+      } else {
+        try {
+          output = (await generateObject({ ...common, schema: spec.schema, prompt: promptFor(shapeFeedback) })).object as O;
+        } catch (err) {
+          if (!isJsonRejection(err)) throw err;
+          // The provider rejected the model's JSON: use it if it passes our schema, else switch to plain-text JSON.
+          textMode.add(modelId);
+          const rejected = failedGeneration(err);
+          let rescued: O | undefined;
+          if (rejected) {
+            try {
+              rescued = parseWithSchema(rejected, spec.schema);
+            } catch {
+              rescued = undefined;
+            }
+          }
+          if (rescued === undefined) {
+            const t = await generateText({ ...common, prompt: promptFor(shapeFeedback) + TEXT_MODE_NOTE });
+            output = parseWithSchema(t.text, spec.schema);
+          } else output = rescued;
+        }
+      }
       const problems = spec.validate?.(input, output) ?? [];
       const usable = problems.length ? spec.salvage?.(input, output) : undefined;
       if (usable && usable.kept > (partial?.kept ?? 0)) partial = usable;

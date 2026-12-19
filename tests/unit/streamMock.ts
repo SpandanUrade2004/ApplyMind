@@ -9,8 +9,9 @@ export interface StreamPlan {
   text?: string;
   /** Pause between the two chunks (to test the idle timeout). */
   gapMs?: number;
-  /** Fail before streaming with this HTTP status. */
+  /** Fail before streaming with this HTTP status (and response body). */
   status?: number;
+  body?: string;
 }
 
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
@@ -20,7 +21,7 @@ export function streamModel(plan: (prompt: string) => StreamPlan): MockLanguageM
     doStream: async (opts) => {
       const p = plan(JSON.stringify(opts.prompt));
       if (p.status) {
-        throw new APICallError({ message: `mock ${p.status}`, url: 'mock', requestBodyValues: {}, statusCode: p.status, isRetryable: p.status >= 500 });
+        throw new APICallError({ message: `mock ${p.status}`, url: 'mock', requestBodyValues: {}, statusCode: p.status, isRetryable: p.status >= 500, ...(p.body ? { responseBody: p.body } : {}) });
       }
       const signal = opts.abortSignal;
       const sleep = (ms: number) =>
