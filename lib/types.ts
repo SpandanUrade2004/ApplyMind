@@ -175,6 +175,10 @@ export interface RequestLogEntry {
   attempt?: number;
   /** HTTP status of a failed attempt, if the provider answered. */
   httpStatus?: number;
+  /** Streamed requests: time until the first chunk arrived. */
+  firstChunkMs?: number;
+  /** A hedged request stopped because another model answered first: not a failure of this model. */
+  cancelled?: boolean;
 }
 
 export interface PinnedJd {

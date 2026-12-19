@@ -2,14 +2,21 @@
 // Never import React, pdfjs-dist or @react-pdf/renderer here (rule 10).
 import { browser, type Browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import { planAiStep, runAiStep } from '@/lib/aiStep';
-import { bankCandidates, matchFromBank, usableAnswer, type BankResult } from '@/lib/bank';
-import { CLASSIFY_TIMEOUT_MS, EMBEDDING_MODEL, LLM_TIMEOUT_MS } from '@/lib/constants';
+import { draftQuestionFor, knownOpenQuestions, planAiStep, profileFacts, runAiStep, type DraftProgress } from '@/lib/aiStep';
+import { CircuitBreaker, createLimiter, type BreakerState } from '@/lib/breaker';
+import { DRAFT_CONCURRENCY, draftQuestion } from '@/lib/draftStream';
+import type { DraftOpenAnswersInput, DraftOpenAnswersOutput } from '@/lib/prompts/draft_open_answers';
+import type { FillDecision } from '@/lib/matcher';
+import type { Profile, ScannedField, Settings } from '@/lib/types';
+import { bankCandidates, matchFromBank, usableAnswer, type BankResult, type PastAnswer } from '@/lib/bank';
+import { CLASSIFY_TIMEOUT_MS, EMBEDDING_MODEL } from '@/lib/constants';
+
+const BREAKER_KEY = 'breaker';
 import { embeddingsReady, embedLabels } from '@/lib/embed';
 import { planAnswerChanges, type CapturedField } from '@/lib/answers';
 import { db, getProfile } from '@/lib/db';
 import { debug } from '@/lib/debug';
-import { isConfigured, runTask, testConnection } from '@/lib/llm';
+import { isConfigured, runTask, testConnection, type TaskResult } from '@/lib/llm';
 import { countDecisions, matchByRules } from '@/lib/matcher';
 import {
   applyKey,
@@ -29,7 +36,7 @@ import {
 } from '@/lib/messages';
 import type { JobInfo } from '@/lib/jobInfo';
 import { belongsTo, buildApplication, startSession, withPage, type ApplySession } from '@/lib/metrics';
-import { classifyFieldsPrompt, draftOpenAnswersPrompt } from '@/lib/prompts';
+import { classifyFieldsPrompt } from '@/lib/prompts';
 import { makeRedactor } from '@/lib/redact';
 import { getSettings } from '@/lib/settings';
 import { siteKey } from '@/lib/sites';
@@ -90,9 +97,62 @@ async function setStage(tabId: number | undefined, text: string | null): Promise
   else await browser.storage.session.set({ [stageKey(tabId)]: text });
 }
 
-/** Running drafts requests by job id. In memory: a restarted worker loses them, and the page says so. */
-const draftJobs = new Map<string, Promise<ResponseOf<'collectDrafts'>>>();
-const DRAFT_JOB_TTL_MS = 120_000;
+/** Drafts being written per form fill. In memory: a restarted worker loses them, and the page says so. */
+const draftJobs = new Map<string, { progress: DraftProgress; earlier: string[] }>();
+const DRAFT_JOB_TTL_MS = 5 * 60_000;
+
+/** Skips models that keep failing; state in chrome.storage.session so it survives worker restarts. */
+const breaker = new CircuitBreaker({
+  get: async () => ((await browser.storage.session.get(BREAKER_KEY))[BREAKER_KEY] as BreakerState | undefined) ?? {},
+  set: (s) => browser.storage.session.set({ [BREAKER_KEY]: s }),
+});
+/** At most 3 draft requests at once, across all tabs. */
+const draftSlots = createLimiter(DRAFT_CONCURRENCY);
+
+function startDraft(input: DraftOpenAnswersInput, ctx: { settings: Settings; identity: Profile['identity'] }) {
+  return draftSlots(() => keepAlive(() => draftQuestion(input, ctx, { breaker })));
+}
+
+/**
+ * Drafts started right after the rules ran (section 8 step 1), before the answer bank and classification,
+ * for questions the rules already know are open. matchRest picks them up instead of asking again.
+ */
+const prefetched = new Map<string, Promise<TaskResult<DraftOpenAnswersOutput>>>();
+const PREFETCH_TTL_MS = 2 * 60_000;
+const prefetchKey = (tabId: number | undefined, q: { fieldId: string; label: string }) => `${tabId}|${q.fieldId}|${q.label}`;
+
+function takePrefetched(tabId: number | undefined, q: { fieldId: string; label: string }) {
+  const key = prefetchKey(tabId, q);
+  const p = prefetched.get(key);
+  prefetched.delete(key);
+  return p;
+}
+
+function prefetchDrafts(tabId: number | undefined, fields: ScannedField[], decisions: FillDecision[], profile: Profile, settings: Settings): void {
+  if (tabId === undefined || !isConfigured(settings)) return;
+  const open = knownOpenQuestions(fields, decisions).filter((f) => !prefetched.has(prefetchKey(tabId, f)));
+  if (!open.length) return;
+  // Past open answers (bank context) for these questions only; a failure just means no context.
+  const past = keepAlive(async () => {
+    if (!(await db.answers.count())) return new Map<string, PastAnswer[]>();
+    const emb = await embedLabels(open.map((f) => f.label));
+    if (!emb.ok) return new Map<string, PastAnswer[]>();
+    const vectors = new Map(open.map((f, i) => [f.fieldId, emb.vectors[i]!]));
+    const t = { autoFill: settings.autoFillThreshold, suggest: settings.suggestThreshold };
+    return matchFromBank(open, decisions, vectors, await db.answers.toArray(), t).pastAnswers;
+  }).catch(() => new Map<string, PastAnswer[]>());
+  const facts = profileFacts(profile);
+  const ctx = { settings, identity: profile.identity };
+  for (const f of open) {
+    const key = prefetchKey(tabId, f);
+    prefetched.set(key, past.then((p) => startDraft({ questions: [draftQuestionFor(f, p.get(f.fieldId))], facts }, ctx)));
+    setTimeout(() => prefetched.delete(key), PREFETCH_TTL_MS);
+  }
+}
+
+function dropPrefetched(tabId: number): void {
+  for (const k of prefetched.keys()) if (k.startsWith(`${tabId}|`)) prefetched.delete(k);
+}
 
 /** Embeds answers saved without an embedding, or from another model (all = every answer). Batches of 64. */
 async function embedStaleAnswers(all: boolean): Promise<{ ok: true; embedded: number } | { ok: false; error: string }> {
@@ -189,19 +249,25 @@ async function saveAnswers(url: string, entries: CapturedField[], tabId?: number
 const handlers: { [K in MessageType]?: Handler<K> } = {
   ping: async () => ({ ok: true, from: 'background' }),
 
-  testConnection: async () => keepAlive(async () => testConnection(await getSettings())),
+  testConnection: async () => {
+    const res = await keepAlive(async () => testConnection(await getSettings()));
+    if (res.ok) await breaker.reset(); // the user fixed something: give every model a fresh start
+    return res;
+  },
 
   openDashboard: async () => {
     await browser.tabs.create({ url: browser.runtime.getURL('/dashboard.html') });
     return { ok: true };
   },
 
-  matchFields: async ({ fields, url }) => {
+  matchFields: async ({ fields, url }, sender) => {
     const profile = await getProfile();
     if (!profile) return { ok: false, error: NO_PROFILE };
     const settings = await getSettings();
     const disabledFieldIds = new Set(settings.disabledFields[siteKey(url)] ?? []);
-    return { ok: true, decisions: matchByRules(fields, profile, { disabledFieldIds }) };
+    const decisions = matchByRules(fields, profile, { disabledFieldIds });
+    prefetchDrafts(sender.tab?.id, fields, decisions, profile, settings);
+    return { ok: true, decisions };
   },
 
   matchRest: async ({ fields, decisions: ruleDecisions }, sender) => {
@@ -250,34 +316,34 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
 
     const ctx = { settings, identity: profile.identity };
     const step = await runAiStep(fields, decisions, plan, profile, settings, {
-      classify: (input) => keepAlive(() => runTask(classifyFieldsPrompt, input, { ...ctx, timeoutMs: CLASSIFY_TIMEOUT_MS })),
-      drafts: (input) => keepAlive(() => runTask(draftOpenAnswersPrompt, input, { ...ctx, timeoutMs: LLM_TIMEOUT_MS })),
+      classify: (input) => keepAlive(() => runTask(classifyFieldsPrompt, input, { ...ctx, timeoutMs: CLASSIFY_TIMEOUT_MS, deps: { breaker } })),
+      draft: (input) => takePrefetched(tabId, input.questions[0]!) ?? startDraft(input, ctx),
     }, makeRedactor(profile.identity).restore);
     notes.push(...step.notes);
     if (!step.drafts) return { ok: true, decisions: step.decisions, ...note() };
 
     if (q) await setStage(tabId, `Drafting ${q} answer${q === 1 ? '' : 's'}…`);
     const jobId = newId();
-    const earlier = notes.slice(0, notes.length - step.notes.length);
-    draftJobs.set(
-      jobId,
-      step.drafts.then((final) => {
-        const aiNote = [...earlier, ...final.notes].join(' ');
-        return { ok: true as const, decisions: final.decisions, company: final.company, role: final.role, ...(aiNote ? { aiNote } : {}) };
-      }),
-    );
+    draftJobs.set(jobId, { progress: step.drafts, earlier: notes.slice(0, notes.length - step.notes.length) });
     setTimeout(() => draftJobs.delete(jobId), DRAFT_JOB_TTL_MS);
     return { ok: true, decisions: step.decisions, draftsJob: jobId, ...note() };
   },
 
-  collectDrafts: async ({ jobId }) => {
+  collectDrafts: async ({ jobId, seen }) => {
     const job = draftJobs.get(jobId);
     if (!job) return { ok: false, error: 'The drafts were lost (Chrome restarted ApplyMind) — click Fill again for drafts.' };
-    try {
-      return await keepAlive(() => job);
-    } finally {
-      draftJobs.delete(jobId);
-    }
+    const snap = await keepAlive(() => job.progress.wait(seen));
+    if (snap.done) draftJobs.delete(jobId);
+    const aiNote = [...job.earlier, ...snap.notes].join(' ');
+    return {
+      ok: true,
+      decisions: snap.decisions,
+      settled: snap.settled,
+      done: snap.done,
+      ...(snap.company ? { company: snap.company } : {}),
+      ...(snap.role ? { role: snap.role } : {}),
+      ...(aiNote ? { aiNote } : {}),
+    };
   },
 
   reembedAnswers: async ({ all }) => {
@@ -451,7 +517,10 @@ export default defineBackground(() => {
 
   // Fill state belongs to one page load.
   browser.tabs.onUpdated.addListener((tabId, info) => {
-    if (info.status === 'loading') void browser.storage.session.remove([fillStateKey(tabId), stageKey(tabId)]);
+    if (info.status !== 'loading') return;
+    dropPrefetched(tabId);
+    void browser.storage.session.remove([fillStateKey(tabId), stageKey(tabId)]);
   });
+  browser.tabs.onRemoved.addListener((tabId) => dropPrefetched(tabId));
   browser.tabs.onRemoved.addListener((tabId) => void browser.storage.session.remove([fillStateKey(tabId), stageKey(tabId), applyKey(tabId)]));
 });

@@ -82,8 +82,14 @@ export interface MessageMap {
     /** `draftsJob` is set when a drafts request is still running: collect it with `collectDrafts`. */
     res: ({ ok: true; decisions: FillDecision[]; draftsJob?: string } & PageContext) | Fail;
   };
-  /** Waits for the drafts request started by `matchRest`; returns the final decisions (classify + drafts). */
-  collectDrafts: { req: { jobId: string }; res: ({ ok: true; decisions: FillDecision[] } & PageContext) | Fail };
+  /**
+   * Waits until more than `seen` open questions are drafted (or failed), then returns the merged decisions so far.
+   * Call again with the returned `settled` until `done`.
+   */
+  collectDrafts: {
+    req: { jobId: string; seen: number };
+    res: ({ ok: true; decisions: FillDecision[]; settled: number; done: boolean } & PageContext) | Fail;
+  };
   /** Dashboard: embed answers saved without an embedding (or all, after a model change). */
   reembedAnswers: { req: { all: boolean }; res: { ok: true; embedded: number } | Fail };
   /** From the content script on submit / pagehide. */

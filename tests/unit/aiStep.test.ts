@@ -2,6 +2,8 @@ import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import { MockLanguageModelV4 } from 'ai/test';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { draftQuestion } from '@/lib/draftStream';
+import { streamModel } from './streamMock';
 import { applyAiResult, degreeFact, planAiStep, profileFacts, runAiStep } from '@/lib/aiStep';
 import type { ClassifyFieldsInput } from '@/lib/prompts/classify_fields';
 import { DEFAULT_THRESHOLDS } from '@/lib/constants';
@@ -333,7 +335,7 @@ describe('runAiStep: classify and drafts in parallel', () => {
     let draftsStarted = false;
     const step = await runAiStep(fields, rules, plan, profile, settingsLite, {
       classify: classifyOk,
-      drafts: async () => {
+      draft: async () => {
         draftsStarted = true; // started in parallel, before classify returned
         await slow;
         return { ok: false, error: 'Google Gemini did not answer within 30 seconds', reason: 'provider' };
@@ -346,7 +348,7 @@ describe('runAiStep: classify and drafts in parallel', () => {
     expect(step.drafts).toBeDefined();
 
     release(); // drafts time out: classified field stays filled, open question needs you
-    const final = await step.drafts!;
+    const final = await step.drafts!.final();
     expect(final.decisions.find((d) => d.fieldId === 'pkg')!.status).toBe('filled');
     const why = final.decisions.find((d) => d.fieldId === 'why')!;
     expect(why.status).toBe('needs_you');
@@ -362,7 +364,7 @@ describe('runAiStep: classify and drafts in parallel', () => {
     let called = false;
     const step = await runAiStep(only, matchByRules(only, profile), plan, profile, settingsLite, {
       classify: classifyOk,
-      drafts: async () => {
+      draft: async () => {
         called = true;
         return { ok: true, output: { company: null, role: null, drafts: [] }, restore: (t) => t };
       },
@@ -391,32 +393,37 @@ describe('answers that are only partly valid', () => {
     warnings: [],
   });
 
-  it('keeps the answers it got when the model keeps skipping questions, and sends short ids', async () => {
+  it('keeps the answers it got when the model keeps skipping questions, and sends short ids; a failed draft affects only its question', async () => {
     const rules = matchByRules(fields, profile).map((d) => ({ ...d, status: 'needs_you' as const, fieldType: undefined, value: undefined }));
     const plan = planAiStep(fields, rules, profile)!;
     const classifyModel = new MockLanguageModelV4({
       // Skips f1 and f2 both times, as in the reported failure.
       doGenerate: async () => reply({ fields: [{ fieldId: 'f3', fieldType: 'expected_ctc', option: null, confidence: 0.95 }] }),
     });
-    const draftModel = new MockLanguageModelV4({
-      doGenerate: async () => reply({ company: null, role: null, drafts: [{ fieldId: 'f2', text: 'Hello, I would like to apply.', usedFacts: [], confidence: 0.7 }] }),
-    });
+    // Drafts the hiring-manager message; returns nothing usable for the vague "Description" (both tries).
+    const draftModel = streamModel((prompt) =>
+      prompt.includes('Hiring Manager')
+        ? { text: JSON.stringify({ company: null, role: null, drafts: [{ fieldId: 'q1', text: 'Hello, I would like to apply.', usedFacts: [], confidence: 0.7 }] }) }
+        : { text: JSON.stringify({ company: null, role: null, drafts: [] }) },
+    );
     const ctx = { settings, identity: profile.identity };
     const step = await runAiStep(fields, rules, plan, profile, settings, {
       classify: (i) => runTask(classifyFieldsPrompt, i, { ...ctx, model: classifyModel }),
-      drafts: (i) => runTask(draftOpenAnswersPrompt, i, { ...ctx, model: draftModel }),
+      draft: (i) => draftQuestion(i, ctx, { models: { m: draftModel } }),
     }, (t) => t);
     expect(classifyModel.doGenerateCalls).toHaveLength(2); // still asks once more for the missing ones
     const sent = JSON.stringify(classifyModel.doGenerateCalls[0]!.prompt);
     expect(sent).not.toContain('e3799e70');
     expect(sent).toContain('f1');
 
-    const final = await step.drafts!;
+    const final = await step.drafts!.final();
     const by = (id: string) => final.decisions.find((d) => d.fieldId === id)!;
     expect(by('pkg')).toMatchObject({ status: 'filled', fieldType: 'expected_ctc' });
     expect(by(hiring)).toMatchObject({ status: 'suggested', value: 'Hello, I would like to apply.' });
     expect(by(uuid).status).toBe('needs_you');
-    expect(final.notes).toEqual([]);
+    expect(by(uuid).note ?? '').not.toMatch(/Drafting/);
+    expect(final.notes.join(' ')).toMatch(/did not pass checks/);
+    expect(draftModel.doStreamCalls).toHaveLength(3); // 1 for the message, 2 for the description (one retry)
   });
 
   it('salvage never lets invalid entries through', () => {

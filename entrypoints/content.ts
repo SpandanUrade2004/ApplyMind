@@ -95,24 +95,29 @@ async function fill(): Promise<FrameFillResult> {
   tracker.register(fields, handles, items);
   let context = { company: ai.company, role: ai.role, aiNote: ai.aiNote };
 
-  // Drafts arrive later from their own request; classification is already on the page.
+  // Drafts arrive one question at a time; classification is already on the page.
   if (ai.draftsJob) {
-    const drafts = await sendMessage('collectDrafts', { jobId: ai.draftsJob }).catch((e: unknown) => ({
-      ok: false as const,
-      error: e instanceof Error ? e.message : String(e),
-    }));
-    if (drafts?.ok) {
+    let seen = 0;
+    for (;;) {
+      const drafts = await sendMessage('collectDrafts', { jobId: ai.draftsJob, seen }).catch((e: unknown) => ({
+        ok: false as const,
+        error: e instanceof Error ? e.message : String(e),
+      }));
+      if (!drafts?.ok) {
+        const error = drafts?.error ?? 'The drafts request did not answer.';
+        items = items.map((i) => (i.note === 'Drafting an answer…' ? { ...i, note: 'Open question — write this yourself' } : i));
+        for (const i of items) if (i.note === 'Open question — write this yourself') {
+          const h = handles.get(i.fieldId);
+          if (h) filler.highlight(h, i.status, tooltipFor(i));
+        }
+        context = { ...context, aiNote: [context.aiNote, error].filter(Boolean).join(' ') };
+        break;
+      }
       items = await applyChanged(items, drafts.decisions, kinds, frame, true);
       tracker.register(fields, handles, items);
-      context = { company: drafts.company, role: drafts.role, aiNote: drafts.aiNote };
-    } else {
-      const error = drafts?.error ?? 'The drafts request did not answer.';
-      items = items.map((i) => (i.note === 'Drafting an answer…' ? { ...i, note: 'Open question — write this yourself' } : i));
-      for (const i of items) if (i.note === 'Open question — write this yourself') {
-        const h = handles.get(i.fieldId);
-        if (h) filler.highlight(h, i.status, tooltipFor(i));
-      }
-      context = { ...context, aiNote: [context.aiNote, error].filter(Boolean).join(' ') };
+      context = { company: drafts.company ?? context.company, role: drafts.role ?? context.role, aiNote: drafts.aiNote };
+      if (drafts.done) break;
+      seen = drafts.settled;
     }
   }
   return { ok: true, url, items, page: pageReport(), ...context };

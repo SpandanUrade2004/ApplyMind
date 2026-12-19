@@ -138,16 +138,18 @@ export function SettingsPage() {
           ) : null}
           <Field
             label="Model id"
-            hint={s.provider === 'custom' ? `${PROVIDER_MODEL_HINTS.custom}.` : `Use a fast, cheap model — ${PROVIDER_MODEL_HINTS[s.provider]}.`}
+            hint={`Use a stable, non-thinking model. Avoid preview models and 'auto'. ${
+              s.provider === 'custom' ? '' : `A fast, cheap one works best — ${PROVIDER_MODEL_HINTS[s.provider]}.`
+            }`}
           >
             <Input value={s.model} onChange={(e) => update('model', e.target.value)} placeholder="model id" />
           </Field>
           <Field
-            label="Fallback model id (optional)"
+            label="Fallback model ids (optional)"
             className="sm:col-span-2"
-            hint="Same provider and key. Tried once when the main model is busy (rate limit or server error) — use a stable Flash-Lite model."
+            hint="Same provider and key, separated by commas, tried in order. Used when the main model is busy, and for drafts when it has not started answering within 5 s. A model that fails 3 times in 10 minutes is skipped for 15 minutes."
           >
-            <Input value={s.fallbackModel ?? ''} onChange={(e) => update('fallbackModel', e.target.value)} placeholder="e.g. a stable Flash-Lite model id" />
+            <Input value={s.fallbackModel ?? ''} onChange={(e) => update('fallbackModel', e.target.value)} placeholder="e.g. a stable Flash-Lite model id, then another" />
           </Field>
           <Field
             label={KEY_OPTIONAL_PROVIDERS.has(s.provider) ? 'API key (optional)' : 'API key'}

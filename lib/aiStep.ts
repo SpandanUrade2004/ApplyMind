@@ -75,6 +75,21 @@ function isOpen(type: FieldType | undefined): boolean {
   return !!type && FIELD_TYPE_SPECS[type].group === 'open';
 }
 
+type DraftQuestion = DraftOpenAnswersInput['questions'][number];
+
+export function draftQuestionFor(f: ScannedField, past?: Array<{ question: string; answer: string }>): DraftQuestion {
+  return { fieldId: f.fieldId, label: f.label, ...(f.maxLength ? { maxLength: f.maxLength } : {}), ...(past?.length ? { pastAnswers: past } : {}) };
+}
+
+/** Open questions the rules already recognised: these can be drafted before the bank and classification run. */
+export function knownOpenQuestions(fields: ScannedField[], decisions: FillDecision[]): ScannedField[] {
+  const byId = new Map(decisions.map((d) => [d.fieldId, d]));
+  return fields.filter((f) => {
+    const d = byId.get(f.fieldId);
+    return !!d && d.status === 'needs_you' && isOpen(d.fieldType) && TEXT_KINDS.has(f.kind) && !f.currentValue.trim() && !!f.label.trim();
+  });
+}
+
 /** Which fields go to the AI requests. Returns undefined when nothing needs them. */
 export function planAiStep(
   fields: ScannedField[],
@@ -83,10 +98,7 @@ export function planAiStep(
   opts: { jdSummary?: string; pastAnswers?: Map<string, Array<{ question: string; answer: string }>> } = {},
 ): AiPlan | undefined {
   const { jdSummary } = opts;
-  const question = (f: ScannedField) => {
-    const past = opts.pastAnswers?.get(f.fieldId);
-    return { fieldId: f.fieldId, label: f.label, ...(f.maxLength ? { maxLength: f.maxLength } : {}), ...(past?.length ? { pastAnswers: past } : {}) };
-  };
+  const question = (f: ScannedField) => draftQuestionFor(f, opts.pastAnswers?.get(f.fieldId));
   const byId = new Map(fields.map((f) => [f.fieldId, f]));
   const classify: ClassifyFieldsInput['fields'] = [];
   const questions: DraftOpenAnswersInput['questions'] = [];
@@ -134,8 +146,8 @@ function fillPlaceholders(text: string, company?: string, role?: string): string
 export interface ApplyAiOptions {
   threshold: number;
   restore: (text: string) => string;
-  /** The drafts request is still running: open questions say "Drafting…" instead of "write this yourself". */
-  draftsPending?: boolean;
+  /** Questions whose draft is still being written: they say "Drafting…" instead of "write this yourself". */
+  pendingDrafts?: ReadonlySet<string>;
 }
 
 /** Merges the AI answer into the rule decisions. Drafts are always yellow suggestions (the user reviews them). */
@@ -151,11 +163,12 @@ export function applyAiResult(
   const classified = new Map(out.fields.filter((c) => plan.classifyIds.has(c.fieldId)).map((c) => [c.fieldId, c]));
   const drafts = new Map(out.drafts.filter((d) => plan.draftIds.has(d.fieldId)).map((d) => [d.fieldId, d]));
 
-  const waiting = (id: string, note: string) => (opts.draftsPending && plan.draftIds.has(id) ? 'Drafting an answer…' : note);
+  const pending = (id: string) => !!opts.pendingDrafts?.has(id) && plan.draftIds.has(id);
+  const waiting = (id: string, note: string) => (pending(id) ? 'Drafting an answer…' : note);
 
   return decisions.map((d) => {
     const f = byId.get(d.fieldId);
-    if (f && opts.draftsPending && plan.draftIds.has(d.fieldId) && !classified.has(d.fieldId)) {
+    if (f && pending(d.fieldId) && !classified.has(d.fieldId)) {
       return { ...d, note: 'Drafting an answer…' };
     }
     if (!f || (!classified.has(d.fieldId) && !drafts.has(d.fieldId))) return d;
@@ -232,11 +245,14 @@ export function busyMessage(settings: Pick<Settings, 'provider'>, decisions: Fil
   return `${PROVIDER_LABELS[settings.provider]} is busy right now — filled ${c.filled + c.suggested} of ${fillable} fields, ${c.needsYou} need you.`;
 }
 
-// ---------- Running the two requests (rule 5 as amended: one batched request per task per form) ----------
+// ---------- Running the AI requests ----------
+// Classification: one batched request per form (rule 5). Drafts: one request per open question, in parallel
+// (Decisions log 2026-12-19), so a slow or failed question never holds back the others.
 
 export interface AiRunners {
   classify: (input: ClassifyFieldsInput) => Promise<TaskResult<ClassifyFieldsOutput>>;
-  drafts: (input: DraftOpenAnswersInput) => Promise<TaskResult<DraftOpenAnswersOutput>>;
+  /** Drafts ONE question (`input.questions` has one entry). Real field ids in and out. */
+  draft: (input: DraftOpenAnswersInput) => Promise<TaskResult<DraftOpenAnswersOutput>>;
 }
 
 export interface AiStepFinal {
@@ -246,17 +262,52 @@ export interface AiStepFinal {
   notes: string[];
 }
 
+export interface DraftSnapshot extends AiStepFinal {
+  /** Questions finished (drafted or failed). */
+  settled: number;
+  done: boolean;
+}
+
+/** Drafts as they arrive: `wait(seen)` resolves once more than `seen` questions are finished, or all are. */
+export class DraftProgress {
+  private waiters: Array<() => void> = [];
+  private current: DraftSnapshot;
+
+  constructor(initial: DraftSnapshot) {
+    this.current = initial;
+  }
+
+  update(next: DraftSnapshot): void {
+    this.current = next;
+    for (const w of this.waiters.splice(0)) w();
+  }
+
+  snapshot(): DraftSnapshot {
+    return this.current;
+  }
+
+  async wait(seen: number): Promise<DraftSnapshot> {
+    while (!this.current.done && this.current.settled <= seen) await new Promise<void>((r) => this.waiters.push(r));
+    return this.current;
+  }
+
+  /** Resolves when every question is finished. */
+  final(): Promise<DraftSnapshot> {
+    return this.wait(Number.POSITIVE_INFINITY);
+  }
+}
+
 export interface AiStepFirst {
   /** Rules + bank + classification: fill these now. */
   decisions: FillDecision[];
   notes: string[];
-  /** Present while drafts are still running; resolves to the final decisions (classification + drafts). */
-  drafts?: Promise<AiStepFinal>;
+  /** Present when open questions are being drafted. */
+  drafts?: DraftProgress;
 }
 
 /**
- * Starts classify and drafts together and returns as soon as classification is done (or failed).
- * A slow or failed drafts request never holds back classified fields; its open questions end up "needs you".
+ * Starts every draft and the classification together and returns as soon as classification is done (or failed).
+ * Drafts keep arriving through `drafts`; a failed question ends up "needs you" without touching the others.
  */
 export async function runAiStep(
   fields: ScannedField[],
@@ -267,65 +318,65 @@ export async function runAiStep(
   runners: AiRunners,
   restore: (text: string) => string,
 ): Promise<AiStepFirst> {
-  return runStep(fields, decisions, plan, profile, settings, withShortIds(fields, runners), restore);
-}
-
-/**
- * The AI sees f1, f2… instead of page ids: long ids such as "top|#edu-desc-e3799e70-…" are easily mistyped or
- * skipped by a model. Real ids are put back in the answers.
- */
-function withShortIds(fields: ScannedField[], runners: AiRunners): AiRunners {
-  const short = new Map(fields.map((f, i) => [f.fieldId, `f${i + 1}`]));
-  const real = new Map([...short].map(([id, s]) => [s, id]));
-  const hide = <T extends { fieldId: string }>(x: T): T => ({ ...x, fieldId: short.get(x.fieldId) ?? x.fieldId });
-  const show = <T extends { fieldId: string }>(x: T): T => ({ ...x, fieldId: real.get(x.fieldId) ?? x.fieldId });
-  return {
-    classify: async (input) => {
-      const res = await runners.classify({ ...input, fields: input.fields.map(hide) });
-      return res.ok ? { ...res, output: { ...res.output, fields: res.output.fields.map(show) } } : res;
-    },
-    drafts: async (input) => {
-      const res = await runners.drafts({ ...input, questions: input.questions.map(hide) });
-      return res.ok ? { ...res, output: { ...res.output, drafts: res.output.drafts.map(show) } } : res;
-    },
-  };
-}
-
-async function runStep(
-  fields: ScannedField[],
-  decisions: FillDecision[],
-  plan: AiPlan,
-  profile: Profile,
-  settings: Pick<Settings, 'provider' | 'llmConfidenceThreshold'>,
-  runners: AiRunners,
-  restore: (text: string) => string,
-): Promise<AiStepFirst> {
   const threshold = settings.llmConfidenceThreshold;
-  const draftsRun = plan.drafts ? runners.drafts(plan.drafts) : undefined;
-  const classifyRes = plan.classify ? await runners.classify(plan.classify) : undefined;
+  const questions = plan.drafts?.questions ?? [];
+  const results = new Map<string, TaskResult<DraftOpenAnswersOutput>>();
+  const draftRuns = questions.map((q) =>
+    runners
+      .draft({ ...plan.drafts!, questions: [q] })
+      .catch((e: unknown): TaskResult<DraftOpenAnswersOutput> => ({ ok: false, error: e instanceof Error ? e.message : String(e), reason: 'provider' }))
+      .then((res) => [q.fieldId, res] as const),
+  );
+
+  const classifyRes = plan.classify ? await withShortIds(fields, runners.classify)(plan.classify) : undefined;
   const classified = classifyRes?.ok ? classifyRes.output.fields : [];
   const notes: string[] = [];
   if (classifyRes && !classifyRes.ok) notes.push(classifyRes.reason === 'busy' ? busyMessage(settings, decisions) : classifyRes.error);
 
-  const first = applyAiResult(fields, decisions, plan, { fields: classified, drafts: [] }, profile, {
-    threshold,
-    restore,
-    draftsPending: !!draftsRun,
-  });
-  if (!draftsRun) return { decisions: first, notes };
-
-  const drafts = draftsRun
-    .catch((e: unknown): TaskResult<DraftOpenAnswersOutput> => ({ ok: false, error: e instanceof Error ? e.message : String(e), reason: 'provider' }))
-    .then((res): AiStepFinal => {
-      const out = res.ok ? res.output : { drafts: [] };
-      const company = ('company' in out && out.company) || undefined;
-      const role = ('role' in out && out.role) || undefined;
-      const final = applyAiResult(fields, decisions, plan, { fields: classified, drafts: out.drafts, company, role }, profile, {
-        threshold,
-        restore: res.ok ? res.restore : restore,
-      });
-      const draftNote = res.ok ? [] : [res.reason === 'busy' ? busyMessage(settings, final) : res.error];
-      return { decisions: final, ...(company ? { company } : {}), ...(role ? { role } : {}), notes: [...notes, ...draftNote] };
+  const snapshot = (): DraftSnapshot => {
+    const ok = [...results.values()].flatMap((r) => (r.ok ? [r.output] : []));
+    const company = ok.find((o) => o.company)?.company || undefined;
+    const role = ok.find((o) => o.role)?.role || undefined;
+    const pendingDrafts = new Set(questions.map((q) => q.fieldId).filter((id) => !results.has(id)));
+    const merged = applyAiResult(fields, decisions, plan, { fields: classified, drafts: ok.flatMap((o) => o.drafts), company, role }, profile, {
+      threshold,
+      restore,
+      pendingDrafts,
     });
-  return { decisions: first, notes, drafts };
+    const failed = [...results.values()].flatMap((r) => (r.ok ? [] : [r]));
+    const draftNotes = failed.some((r) => r.reason === 'busy') ? [busyMessage(settings, merged)] : [];
+    for (const r of failed) if (r.reason !== 'busy' && !draftNotes.includes(r.error)) draftNotes.push(r.error);
+    return {
+      decisions: merged,
+      ...(company ? { company } : {}),
+      ...(role ? { role } : {}),
+      notes: [...notes, ...draftNotes],
+      settled: results.size,
+      done: pendingDrafts.size === 0,
+    };
+  };
+
+  const first = snapshot();
+  if (!questions.length) return { decisions: first.decisions, notes };
+  const progress = new DraftProgress(first);
+  for (const run of draftRuns) {
+    void run.then(([id, res]) => {
+      results.set(id, res);
+      progress.update(snapshot());
+    });
+  }
+  return { decisions: first.decisions, notes, drafts: progress };
+}
+
+/**
+ * The classifier sees f1, f2… instead of page ids: long ids such as "top|#edu-desc-e3799e70-…" are easily
+ * mistyped or skipped by a model. Real ids are put back in the answer. (Drafts use their own short id.)
+ */
+function withShortIds(fields: ScannedField[], classify: AiRunners['classify']): AiRunners['classify'] {
+  const short = new Map(fields.map((f, i) => [f.fieldId, `f${i + 1}`]));
+  const real = new Map([...short].map(([id, s]) => [s, id]));
+  return async (input) => {
+    const res = await classify({ ...input, fields: input.fields.map((x) => ({ ...x, fieldId: short.get(x.fieldId) ?? x.fieldId })) });
+    return res.ok ? { ...res, output: { ...res.output, fields: res.output.fields.map((x) => ({ ...x, fieldId: real.get(x.fieldId) ?? x.fieldId })) } } : res;
+  };
 }

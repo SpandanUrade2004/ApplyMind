@@ -201,6 +201,8 @@ export const requestLogEntrySchema = z.object({
   error: z.string().optional(),
   attempt: z.number().int().positive().optional(),
   httpStatus: z.number().int().optional(),
+  firstChunkMs: z.number().nonnegative().optional(),
+  cancelled: z.boolean().optional(),
 }) satisfies z.ZodType<RequestLogEntry>;
 
 export const pinnedJdSchema = z.object({

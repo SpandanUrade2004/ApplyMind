@@ -9,6 +9,7 @@ import { LLM_MAX_RETRIES, LLM_TIMEOUT_MS, PROVIDER_LABELS, DEFAULT_CUSTOM_BASE_U
 import { db } from './db';
 import type { TestConnectionResult } from './messages';
 import type { PromptSpec } from './prompts/types';
+import { breakerKey, type CircuitBreaker } from './breaker';
 import { assertNoPII, makeRedactor, PIILeakError } from './redact';
 import type { Profile, PromptTaskId, RequestLogEntry, Settings } from './types';
 import { newId } from './utils';
@@ -106,8 +107,14 @@ export function temperatureFor(s: Pick<Settings, 'provider' | 'model'>): number 
 }
 
 /** A 400 caused by the speed options themselves (model rejects the thinking setting): retry without them. */
-function isThinkingRejection(err: unknown): boolean {
+export function isThinkingRejection(err: unknown): boolean {
   return APICallError.isInstance(err) && err.statusCode === 400 && /thinking/i.test(`${err.message} ${err.responseBody ?? ''}`);
+}
+
+/** Main model first, then the fallback ids (comma-separated in Settings), without repeats. */
+export function modelChain(s: Pick<Settings, 'model' | 'fallbackModel'>): string[] {
+  const ids = [s.model, ...(s.fallbackModel ?? '').split(',')].map((m) => m.trim()).filter(Boolean);
+  return [...new Set(ids)];
 }
 
 export function isConfigured(s: Settings): boolean {
@@ -175,6 +182,11 @@ export async function logRequest(entry: Omit<RequestLogEntry, 'id' | 'timestamp'
   await db.requestLog.add({ id: newId(), timestamp: Date.now(), ...entry });
 }
 
+/** Every model in the chain is being skipped by the circuit breaker. */
+export function pausedMessage(s: Pick<Settings, 'provider'>): string {
+  return `${PROVIDER_LABELS[s.provider]} failed several times in the last minutes, so ApplyMind is giving it a 15-minute break — those questions were left for you. Add a fallback model in Settings to keep going.`;
+}
+
 export type TaskResult<O> =
   | { ok: true; output: O; /** swaps {NAME} back locally */ restore: (text: string) => string }
   | { ok: false; error: string; reason: 'not_configured' | 'pii' | 'provider' | 'invalid' | 'busy' };
@@ -198,6 +210,8 @@ const MIN_ATTEMPT_MS = 2000;
 /** Test seams: mocked fetch and instant sleeps. Production uses the defaults. */
 export interface LlmDeps {
   fetch?: typeof fetch;
+  /** Skips models that failed 3 times in 10 min (background passes one backed by chrome.storage.session). */
+  breaker?: CircuitBreaker;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   random?: () => number;
@@ -262,9 +276,10 @@ async function callWithRetries<T>(
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const random = deps.random ?? Math.random;
   const deadline = now() + (deps.budgetMs ?? LLM_TIMEOUT_MS);
-  const primary = settings.model.trim();
-  const fallback = settings.fallbackModel?.trim();
-  const modelIds = fallback && fallback !== primary ? [primary, fallback] : [primary];
+  const modelIds: string[] = [];
+  for (const id of modelChain(settings)) if (!(await deps.breaker?.isOpen(breakerKey(settings.provider, id)))) modelIds.push(id);
+  if (!modelIds.length) return { ok: false, error: pausedMessage(settings), reason: 'busy' };
+  const counted = new Set<string>();
 
   let attempt = 0;
   let shapeRetries = 0;
@@ -274,7 +289,7 @@ async function callWithRetries<T>(
   for (let mi = 0; mi < modelIds.length; mi++) {
     const modelId = modelIds[mi]!;
     const s = { ...settings, model: modelId };
-    const model = mi === 0 && deps.model ? deps.model : getModel(s, deps.fetch);
+    const model = deps.model && modelId === settings.model.trim() ? deps.model : getModel(s, deps.fetch);
     let providerOptions = speedOptions(s);
     let transientRetries = 0;
     const maxTransient = mi === 0 ? MAX_TRANSIENT_RETRIES : 0; // the fallback model gets one try
@@ -287,7 +302,10 @@ async function callWithRetries<T>(
       const started = now();
       try {
         const out = await run({ model, modelId, attempt, signal, providerOptions, shapeFeedback });
-        if (out.kind === 'ok') return { ok: true, value: out.value, modelId };
+        if (out.kind === 'ok') {
+          await deps.breaker?.success(breakerKey(settings.provider, modelId));
+          return { ok: true, value: out.value, modelId };
+        }
         last = { error: `The AI answer did not pass checks: ${out.problem}`, reason: 'invalid' };
         if (shapeRetries >= LLM_MAX_RETRIES) return { ok: false, ...last };
         shapeRetries++;
@@ -298,6 +316,10 @@ async function callWithRetries<T>(
         const shape = isShapeError(err);
         const message = shape ? (err as Error).message : describeLlmError(err, s, { timedOut, timeoutMs: deps.budgetMs ?? LLM_TIMEOUT_MS });
         await logFailure({ modelId, attempt, err, durationMs: now() - started, message, providerOptions });
+        if ((timedOut || isTransientError(err)) && !counted.has(modelId)) {
+          counted.add(modelId);
+          await deps.breaker?.failure(breakerKey(settings.provider, modelId));
+        }
         if (timedOut) return { ok: false, error: message, reason: 'provider' };
         if (providerOptions && isThinkingRejection(err)) {
           providerOptions = lowerThinking(providerOptions); // 'minimal' → 'low' → no setting
