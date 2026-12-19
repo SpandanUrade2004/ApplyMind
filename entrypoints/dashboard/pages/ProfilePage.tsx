@@ -2,13 +2,15 @@
 // Every section has form fields (experience, projects and the rest in ProfileSections.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlertTriangle, FileUp, Plus, Save, Trash2 } from 'lucide-react';
+import { AlertTriangle, FileText, FileUp, Loader2, Plus, Save, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, Input, Select } from '@/components/ui/form';
 import { TRACKS } from '@/lib/constants';
 import { db, getProfile, saveProfile } from '@/lib/db';
 import { findProfileTodos, parseProfileJson, validateProfile } from '@/lib/profile';
+import { sendMessage } from '@/lib/messages';
+import { mergeResume, type MergeReport } from '@/lib/resume';
 import { ExperienceEditor, OtherEditor, ProjectEditor } from './ProfileSections';
 import type { EducationEntry, Profile, SkillEntry, WorkMode } from '@/lib/types';
 
@@ -43,6 +45,9 @@ export function ProfilePage() {
   const [errors, setErrors] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const pdfRef = useRef<HTMLInputElement>(null);
+  const [resume, setResume] = useState<{ report: MergeReport; dropped: number } | null>(null);
+  const [reading, setReading] = useState(false);
 
   useEffect(() => {
     if (stored && !draft) {
@@ -63,6 +68,32 @@ export function ProfilePage() {
     setDraft(res.profile);
     setErrors([]);
     setNotice(`Imported ${file.name}.`);
+  }
+
+  /** Section 11 (v2): text from the PDF here, identity read locally, the rest through parse_resume. */
+  async function importPdf(file: File) {
+    setReading(true);
+    setErrors([]);
+    setNotice(null);
+    setResume(null);
+    try {
+      const { pdfToText } = await import('@/lib/pdfText');
+      const text = await pdfToText(await file.arrayBuffer());
+      if (text.replace(/\s/g, '').length < 200) {
+        setErrors(['This PDF has almost no text (is it a scanned image?). Export your resume as a text PDF and try again.']);
+        return;
+      }
+      const res = await sendMessage('parseResume', { text });
+      if (!res.ok) {
+        setErrors([res.error]);
+        return;
+      }
+      setResume({ report: mergeResume(draft ?? stored ?? EMPTY_PROFILE, res.identity, res.parsed), dropped: res.dropped });
+    } catch (e) {
+      setErrors([`Could not read this PDF: ${(e as Error).message}`]);
+    } finally {
+      setReading(false);
+    }
   }
 
   async function save() {
@@ -95,8 +126,49 @@ export function ProfilePage() {
       <Button variant="outline" onClick={() => fileRef.current?.click()}>
         <FileUp /> Import profile JSON
       </Button>
+      <input
+        ref={pdfRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        className="hidden"
+        aria-label="Resume PDF"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void importPdf(f);
+          e.target.value = '';
+        }}
+      />
+      <Button variant="outline" onClick={() => pdfRef.current?.click()} disabled={reading}>
+        {reading ? <Loader2 className="animate-spin" /> : <FileText />} Import from PDF
+      </Button>
     </>
   );
+
+  const resumeReview = resume ? (
+    <Alert variant="info">
+      <div className="font-medium">From your resume</div>
+      <p className="mt-1 text-xs">
+        New: {describeAdded(resume.report.added)}. Nothing you already have is changed.
+        {resume.dropped ? ` ${resume.dropped} item${resume.dropped === 1 ? ' was' : 's were'} left out because the text was not in the resume.` : ''}
+      </p>
+      <p className="mt-1 text-xs">Your name, email, phone and links were read on this computer only. Check the sections below, then Save.</p>
+      <div className="mt-2 flex gap-2">
+        <Button
+          size="sm"
+          onClick={() => {
+            setDraft(resume.report.profile);
+            setResume(null);
+            setNotice('Added from your resume — review it, then press Save.');
+          }}
+        >
+          Add to profile
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setResume(null)}>
+          Discard
+        </Button>
+      </div>
+    </Alert>
+  ) : null;
 
   if (stored === undefined && !draft) {
     return (
@@ -116,6 +188,7 @@ export function ProfilePage() {
             Start empty
           </Button>
         </div>
+        {resumeReview}
         {errors.length ? <ErrorList errors={errors} /> : null}
       </div>
     );
@@ -165,6 +238,7 @@ export function ProfilePage() {
           <p className="mt-2 text-xs">Fields left as TODO are never filled into forms.</p>
         </Alert>
       ) : null}
+      {resumeReview}
       {notice ? <Alert variant="success">{notice}</Alert> : null}
       {errors.length ? <ErrorList errors={errors} /> : null}
 
@@ -433,4 +507,11 @@ function ErrorList({ errors }: { errors: string[] }) {
       </ul>
     </Alert>
   );
+}
+
+function describeAdded(a: MergeReport['added']): string {
+  const parts = Object.entries(a)
+    .filter(([, n]) => n > 0)
+    .map(([k, n]) => `${n} ${k === 'identity' ? 'contact detail' : k}${n === 1 ? '' : k === 'identity' ? 's' : ''}`);
+  return parts.length ? parts.join(', ') : 'nothing new';
 }

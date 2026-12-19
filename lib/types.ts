@@ -190,6 +190,12 @@ export interface PinnedJd {
   company?: string;
   role?: string;
   pinnedAt: number;
+  source?: 'site' | 'jsonld' | 'heuristic' | 'pasted';
+  /** extract_jd result; absent until the analysis has run (or when it failed: see analysisError). */
+  extracted?: import('./prompts/extract_jd').ExtractJdOutput;
+  analysisError?: string;
+  /** Track chosen in the side panel (section 11.2). */
+  track?: Track;
 }
 
 export type FieldKind =

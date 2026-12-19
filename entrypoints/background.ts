@@ -7,7 +7,7 @@ import { CircuitBreaker, createLimiter, type BreakerState } from '@/lib/breaker'
 import { DRAFT_CONCURRENCY, draftQuestion } from '@/lib/draftStream';
 import type { DraftOpenAnswersInput, DraftOpenAnswersOutput } from '@/lib/prompts/draft_open_answers';
 import type { FillDecision } from '@/lib/matcher';
-import type { Profile, ScannedField, Settings } from '@/lib/types';
+import type { PinnedJd, Profile, ScannedField, Settings } from '@/lib/types';
 import { bankCandidates, matchFromBank, questionTexts, usableAnswer, type BankResult, type PastAnswer } from '@/lib/bank';
 import { CLASSIFY_TIMEOUT_MS, EMBEDDING_MODEL } from '@/lib/constants';
 
@@ -30,13 +30,19 @@ import {
   type Message,
   type MessageType,
   type PageReport,
+  type PinResult,
+  type ContentApi,
   type ResponseOf,
   type SaveAnswersResult,
   type TabFillState,
 } from '@/lib/messages';
 import type { JobInfo } from '@/lib/jobInfo';
 import { belongsTo, buildApplication, startSession, withPage, type ApplySession } from '@/lib/metrics';
-import { classifyFieldsPrompt } from '@/lib/prompts';
+import { classifyFieldsPrompt, extractJdPrompt, parseResumePrompt } from '@/lib/prompts';
+import { keepCopied } from '@/lib/prompts/parse_resume';
+import { identityForRedaction, parseIdentity } from '@/lib/resume';
+import { jdForDrafts, withJd } from '@/lib/jdUse';
+import { guessTrack } from '@/lib/validator';
 import { makeRedactor } from '@/lib/redact';
 import { getSettings } from '@/lib/settings';
 import { siteKey } from '@/lib/sites';
@@ -128,7 +134,14 @@ function takePrefetched(tabId: number | undefined, q: { fieldId: string; label: 
   return p;
 }
 
-function prefetchDrafts(tabId: number | undefined, fields: ScannedField[], decisions: FillDecision[], profile: Profile, settings: Settings): void {
+function prefetchDrafts(
+  tabId: number | undefined,
+  fields: ScannedField[],
+  decisions: FillDecision[],
+  profile: Profile,
+  settings: Settings,
+  jdSummary: string | undefined,
+): void {
   if (tabId === undefined || !isConfigured(settings)) return;
   const open = knownOpenQuestions(fields, decisions).filter((f) => !prefetched.has(prefetchKey(tabId, f)));
   if (!open.length) return;
@@ -145,7 +158,7 @@ function prefetchDrafts(tabId: number | undefined, fields: ScannedField[], decis
   const ctx = { settings, identity: profile.identity };
   for (const f of open) {
     const key = prefetchKey(tabId, f);
-    prefetched.set(key, past.then((p) => startDraft({ questions: [draftQuestionFor(f, p.get(f.fieldId))], facts }, ctx)));
+    prefetched.set(key, past.then((p) => startDraft({ questions: [draftQuestionFor(f, p.get(f.fieldId))], facts, ...(jdSummary ? { jdSummary } : {}) }, ctx)));
     setTimeout(() => prefetched.delete(key), PREFETCH_TTL_MS);
   }
 }
@@ -206,16 +219,63 @@ function updateSession<T>(tabId: number, work: (s: ApplySession | undefined) => 
 }
 
 /** What the page itself says wins over the AI's reading of the questions. */
-function withNames(s: ApplySession, page?: JobInfo, ai?: JobInfo): ApplySession {
+function withNames(s: ApplySession, page?: JobInfo & { jd?: string }, ai?: JobInfo): ApplySession {
   const company = page?.company ?? s.company ?? ai?.company;
   const role = page?.role ?? s.role ?? ai?.role;
-  return { ...s, ...(company ? { company } : {}), ...(role ? { role } : {}) };
+  const jdText = s.jdText ?? page?.jd;
+  return { ...s, ...(company ? { company } : {}), ...(role ? { role } : {}), ...(jdText ? { jdText } : {}) };
 }
 
 async function logApplication(session: ApplySession, now: number): Promise<Application> {
-  const app = buildApplication(session, await db.applications.where('site').equals(siteKey(session.url)).toArray(), now, newId());
+  const built = buildApplication(session, await db.applications.where('site').equals(siteKey(session.url)).toArray(), now, newId());
+  // JD text, match score and track from the page or the pinned JD (section 11), never overwriting edits.
+  const app = withJd(built, session.jdText, await db.pinnedJd.get('current'), await getProfile(), now);
   await db.applications.put(app);
   return app;
+}
+
+// ---------- JD pinning and analysis (section 11.1–11.3) ----------
+
+const JD_MAX_CHARS = 12_000;
+/** A whole resume is a long answer: more time than a form question. */
+const RESUME_TIMEOUT_MS = 60_000;
+
+/** Runs extract_jd on the pinned JD and stores the result (or the error) on it. */
+async function analysePinned(): Promise<PinResult> {
+  const pin = await db.pinnedJd.get('current');
+  if (!pin) return { ok: false, error: 'No job description is pinned.' };
+  const [profile, settings] = await Promise.all([getProfile(), getSettings()]);
+  if (!profile) return { ok: false, error: NO_PROFILE };
+  if (!isConfigured(settings)) {
+    const next: PinnedJd = { ...pin, analysisError: 'AI is not set up (Settings), so the skills were not read. The JD is still used as draft context.' };
+    await db.pinnedJd.put(next);
+    return { ok: true, pinned: next };
+  }
+  // The JD is public text; emails, phone numbers and links are removed all the same (section 9.2).
+  const res = await keepAlive(() =>
+    runTask(extractJdPrompt, { text: pin.text.slice(0, JD_MAX_CHARS) }, { settings, identity: profile.identity, deps: { breaker } }),
+  );
+  const latest = await db.pinnedJd.get('current');
+  if (!latest || latest.pinnedAt !== pin.pinnedAt) return { ok: false, error: 'Another JD was pinned meanwhile.' };
+  const { analysisError: _old, ...rest } = latest;
+  const next: PinnedJd = res.ok
+    ? {
+        ...rest,
+        extracted: res.output,
+        ...(!rest.company && res.output.company ? { company: res.output.company } : {}),
+        ...(!rest.role && res.output.role ? { role: res.output.role } : {}),
+        ...(rest.track ? {} : guessTrack(res.output) ? { track: guessTrack(res.output) } : {}),
+      }
+    : { ...rest, analysisError: res.error };
+  await db.pinnedJd.put(next);
+  return { ok: true, pinned: next };
+}
+
+async function pin(jd: Omit<PinnedJd, 'id' | 'pinnedAt'>): Promise<PinResult> {
+  const text = jd.text.trim();
+  if (text.length < 80) return { ok: false, error: 'That is too short to be a job description.' };
+  await db.pinnedJd.put({ ...jd, text: text.slice(0, JD_MAX_CHARS), id: 'current', pinnedAt: Date.now() });
+  return analysePinned();
 }
 
 /** Adds a page's counts to the tab's session; a submit also logs the application. Only after a Fill. */
@@ -223,7 +283,7 @@ async function recordFlush(tabId: number, url: string, page: PageReport, trigger
   await updateSession(tabId, async (s) => {
     if (!s || !belongsTo(s, page.pageId, url)) return { result: undefined };
     const now = Date.now();
-    const next = withNames(withPage(s, page.pageId, page.metrics, now), page.job);
+    const next = withNames(withPage(s, page.pageId, page.metrics, now), { ...page.job, ...(page.jd ? { jd: page.jd } : {}) });
     if (trigger === 'submit') await logApplication(next, now);
     return { next, result: undefined };
   });
@@ -269,17 +329,60 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     return { ok: true };
   },
 
-  matchFields: async ({ fields, url }, sender) => {
+  pinJdTab: async ({ tabId }) => {
+    const tab = await resolveTab(tabId);
+    if (!tab?.id || isRestrictedUrl(tab.url)) return { ok: false, error: 'Open the job page first.' };
+    let found: Array<ReturnType<ContentApi['readJd']>> = [];
+    try {
+      await ensureContent(tab.id);
+      const results = await browser.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: () => window.__applymind?.readJd() });
+      found = results.map((x) => x.result as ReturnType<ContentApi['readJd']> | undefined).filter((x): x is ReturnType<ContentApi['readJd']> => !!x);
+    } catch (e) {
+      debug('pinJdTab failed', e);
+      return { ok: false, error: UNREACHABLE };
+    }
+    const best = found.filter((f) => f.jd).sort((a, b) => b.jd!.text.length - a.jd!.text.length)[0];
+    if (!best?.jd) return { ok: false, error: 'No job description found on this page. Copy it and use “Paste JD” instead.' };
+    const job = found.find((f) => f.job.company || f.job.role)?.job ?? {};
+    return pin({ text: best.jd.text, url: tab.url!, source: best.jd.source, ...(job.company ? { company: job.company } : {}), ...(job.role ? { role: job.role } : {}) });
+  },
+
+  pinJdText: async ({ text, url }) => pin({ text, url: url ?? '', source: 'pasted' }),
+
+  analyzeJd: async () => analysePinned(),
+
+  parseResume: async ({ text }) => {
+    const settings = await getSettings();
+    if (!isConfigured(settings)) return { ok: false, error: 'Set up AI in Settings first: it reads the resume sections. Your name and contact details are read locally.' };
+    const identity = parseIdentity(text);
+    // Redact with everything known about the user: the profile and the resume header (rule 3).
+    const redactWith = identityForRedaction(await getProfile(), identity);
+    const res = await keepAlive(() =>
+      runTask(parseResumePrompt, { text: text.slice(0, 20_000) }, {
+        settings,
+        identity: redactWith,
+        timeoutMs: RESUME_TIMEOUT_MS,
+        deps: { breaker },
+      }),
+    );
+    if (!res.ok) return { ok: false, error: res.error };
+    // The AI saw the redacted text; entries must be copied from it.
+    const kept = keepCopied(text, res.output);
+    return { ok: true, identity, parsed: kept.output, dropped: kept.dropped };
+  },
+
+  matchFields: async ({ fields, url, jd }, sender) => {
     const profile = await getProfile();
     if (!profile) return { ok: false, error: NO_PROFILE };
     const settings = await getSettings();
     const disabledFieldIds = new Set(settings.disabledFields[siteKey(url)] ?? []);
     const decisions = matchByRules(fields, profile, { disabledFieldIds });
-    prefetchDrafts(sender.tab?.id, fields, decisions, profile, settings);
+    const jdSummary = jdForDrafts(await db.pinnedJd.get('current'), jd, url, Date.now());
+    prefetchDrafts(sender.tab?.id, fields, decisions, profile, settings, jdSummary);
     return { ok: true, decisions };
   },
 
-  matchRest: async ({ fields, decisions: ruleDecisions }, sender) => {
+  matchRest: async ({ fields, decisions: ruleDecisions, url, jd }, sender) => {
     const profile = await getProfile();
     if (!profile) return { ok: false, error: NO_PROFILE };
     const settings = await getSettings();
@@ -311,7 +414,8 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
 
     // Step 4: two batched AI requests in parallel — classify (15 s) and drafts (30 s). Classification goes back
     // to the page as soon as it arrives; drafts are collected with `collectDrafts`.
-    const plan = planAiStep(fields, decisions, profile, { ...(pastAnswers ? { pastAnswers } : {}) });
+    const jdSummary = jdForDrafts(await db.pinnedJd.get('current'), jd, url, Date.now());
+    const plan = planAiStep(fields, decisions, profile, { ...(pastAnswers ? { pastAnswers } : {}), ...(jdSummary ? { jdSummary } : {}) });
     const note = () => (notes.length ? { aiNote: notes.join(' ') } : {});
     if (!plan) return { ok: true, decisions, ...note() };
     if (!isConfigured(settings)) {
@@ -396,7 +500,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
       let next = s ?? startSession(undefined, tab.url!, startedAt);
       for (const f of ok) {
         if (f.items.length) next = withPage(next, f.page.pageId, f.page.metrics, Date.now());
-        next = withNames(next, f.page.job, f);
+        next = withNames(next, { ...f.page.job, ...(f.page.jd ? { jd: f.page.jd } : {}) }, f);
       }
       return { next, result: next };
     });
@@ -455,7 +559,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
       const now = Date.now();
       let next = s;
       for (const r of reports) {
-        if (belongsTo(next, r.pageId, r.url) && r.metrics.fieldsTotal) next = withNames(withPage(next, r.pageId, r.metrics, now), r.job);
+        if (belongsTo(next, r.pageId, r.url) && r.metrics.fieldsTotal) next = withNames(withPage(next, r.pageId, r.metrics, now), { ...r.job, ...(r.jd ? { jd: r.jd } : {}) });
       }
       const app = await logApplication(next, now);
       return { next, result: { ok: true, company: app.company, role: app.role } };

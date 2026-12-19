@@ -1,5 +1,5 @@
 // Side panel (section 8.7): Fill, Revert all, Save answers, per-site disable, staged status, and a per-field
-// review list with accept / edit / clear. Pin JD / Tailor resume arrive in weeks 7 and 8.
+// review list with accept / edit / clear, and the pinned JD with its match score. Tailor resume arrives in week 8.
 import { useCallback, useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { Ban, Check, CheckCircle2, ClipboardCheck, LayoutDashboard, Loader2, Pencil, Pin, RotateCcw, Save, Wand2, X } from 'lucide-react';
@@ -11,8 +11,9 @@ import { findDuplicate } from '@/lib/applications';
 import { APP_NAME } from '@/lib/constants';
 import { db } from '@/lib/db';
 import { summarizeCounts as summary, type FillStatus } from '@/lib/matcher';
-import { fillStateKey, sendMessage, stageKey, type EditAction, type FillReportItem, type TabFillState } from '@/lib/messages';
+import { fillStateKey, sendMessage, stageKey, type PinResult, type EditAction, type FillReportItem, type TabFillState } from '@/lib/messages';
 import { getSettings, saveSettings } from '@/lib/settings';
+import { JdCard } from './JdCard';
 import { siteKey } from '@/lib/sites';
 import { cn } from '@/lib/utils';
 
@@ -39,6 +40,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [siteDisabled, setSiteDisabled] = useState(false);
+  const [pinning, setPinning] = useState(false);
 
   const loadTab = useCallback(async () => {
     const [t] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
@@ -122,6 +124,20 @@ export default function App() {
     else setInfo(`Saved ${res.created} new answer${res.created === 1 ? '' : 's'}, updated ${res.updated}.`);
   }
 
+  async function pinJd() {
+    if (!tab) return;
+    setPinning(true);
+    setError(null);
+    const res = await sendMessage('pinJdTab', { tabId: tab.id });
+    setPinning(false);
+    onPinResult(res);
+  }
+
+  function onPinResult(res: PinResult) {
+    if (!res.ok) setError(res.error);
+    else if (!res.pinned.analysisError) setInfo('Job description pinned.');
+  }
+
   async function markApplied() {
     if (!tab) return;
     setError(null);
@@ -199,8 +215,8 @@ export default function App() {
         <Button variant="outline" onClick={() => void save()} disabled={busy || !tab}>
           <Save /> Save answers
         </Button>
-        <Button variant="outline" disabled title="Arrives in week 7">
-          <Pin /> Pin JD
+        <Button variant="outline" onClick={() => void pinJd()} disabled={busy || pinning || !tab}>
+          {pinning ? <Loader2 className="animate-spin" /> : <Pin />} Pin JD
         </Button>
         <Button
           variant="outline"
@@ -215,6 +231,8 @@ export default function App() {
           <Ban /> {siteDisabled ? 'Enable on this site' : 'Disable on this site'}
         </Button>
       </div>
+
+      <JdCard pinning={pinning} onPinResult={onPinResult} />
 
       {grouped.map((g) => (
         <section key={g.status} className="flex flex-col gap-1.5">

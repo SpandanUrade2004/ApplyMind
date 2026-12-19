@@ -1,0 +1,44 @@
+// Which job description goes with a form (drafts, application log). Pure; unit-tested.
+import { formKey } from './metrics';
+import type { ExtractJdOutput } from './prompts/extract_jd';
+import { jdSummary, matchKeywords, profileTerms } from './validator';
+import type { Application, PinnedJd, Profile } from './types';
+
+/** A pinned JD is used for forms opened within this time (e.g. pinned on the job board, form in a Google Form). */
+export const PIN_FRESH_MS = 12 * 60 * 60_000;
+/** Raw JD text sent as draft context when there is no analysis: enough to know the role, not the whole page. */
+export const JD_CONTEXT_CHARS = 1500;
+
+export function freshPin(pin: PinnedJd | undefined, now: number): PinnedJd | undefined {
+  return pin && now - pin.pinnedAt < PIN_FRESH_MS ? pin : undefined;
+}
+
+/** The pinned JD applies when the page has none of its own, or it was pinned from this same job page. */
+export function pinApplies(pin: PinnedJd | undefined, pageJd: string | undefined, pageUrl: string, now: number): PinnedJd | undefined {
+  const p = freshPin(pin, now);
+  return p && (!pageJd || formKey(p.url) === formKey(pageUrl)) ? p : undefined;
+}
+
+/** JD context for drafts: the pinned analysis, else the pinned or page text, cut short. */
+export function jdForDrafts(pin: PinnedJd | undefined, pageJd: string | undefined, pageUrl: string, now: number): string | undefined {
+  const p = pinApplies(pin, pageJd, pageUrl, now);
+  if (p?.extracted) return jdSummary(p.extracted) || undefined;
+  const text = p?.text ?? pageJd;
+  return text ? text.slice(0, JD_CONTEXT_CHARS) : undefined;
+}
+
+export function scoreFor(extracted: ExtractJdOutput, profile: Profile, track?: string) {
+  return matchKeywords(extracted, profileTerms(profile, track));
+}
+
+/** Adds the JD, match score and track to a logged application, never overwriting what is already there. */
+export function withJd(app: Application, pageJd: string | undefined, pin: PinnedJd | undefined, profile: Profile | undefined, now: number): Application {
+  const p = pinApplies(pin, pageJd, app.url, now);
+  const jdText = app.jdText ?? pageJd ?? p?.text;
+  const next: Application = { ...app, ...(jdText ? { jdText } : {}) };
+  if (p?.extracted && profile) {
+    if (next.track === undefined && p.track) next.track = p.track;
+    if (next.matchScore === undefined) next.matchScore = scoreFor(p.extracted, profile, next.track).score;
+  }
+  return next;
+}

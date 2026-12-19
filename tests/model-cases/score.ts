@@ -2,6 +2,8 @@
 import { z } from 'zod';
 import type { ClassifyFieldsOutput } from '@/lib/prompts/classify_fields';
 import type { DraftOpenAnswersOutput } from '@/lib/prompts/draft_open_answers';
+import type { ExtractJdOutput } from '@/lib/prompts/extract_jd';
+import { canonical, findTerm } from '@/lib/validator';
 import type { Profile } from '@/lib/types';
 
 export const PASS_RATE = 0.9;
@@ -34,6 +36,20 @@ export const draftCaseSchema = z.strictObject({
   maxConfidence: z.number().optional(),
 });
 export type DraftCase = z.infer<typeof draftCaseSchema>;
+
+export const extractJdCaseSchema = z.strictObject({
+  id: z.string(),
+  text: z.string(),
+  /** Must appear in any list (synonyms count). */
+  mustInclude: z.array(z.string()),
+  /** Must be in niceToHave (synonyms count). */
+  niceIncludes: z.array(z.string()),
+  /** Must appear in no list: the JD does not ask for it. */
+  mustNotInclude: z.array(z.string()),
+  /** A vague JD: at most this many terms in all. */
+  maxTerms: z.number().optional(),
+});
+export type ExtractJdCase = z.infer<typeof extractJdCaseSchema>;
 
 export interface CaseResult {
   id: string;
@@ -81,4 +97,15 @@ export function scoreDraft(c: DraftCase, out: DraftOpenAnswersOutput): CaseResul
 
 export function passRate(results: CaseResult[]): number {
   return results.length ? results.filter((r) => r.pass).length / results.length : 0;
+}
+
+export function scoreExtractJd(c: ExtractJdCase, out: ExtractJdOutput): CaseResult {
+  const all = [...out.mustHave, ...out.niceToHave, ...out.keywords];
+  const has = (list: string[], term: string) => !!findTerm(term, list.map((t) => ({ term: t, said: t, key: canonical(t) })));
+  const fail = (why: string): CaseResult => ({ id: c.id, pass: false, why });
+  for (const t of c.mustInclude) if (!has(all, t)) return fail(`"${t}" not found in ${JSON.stringify(all)}`);
+  for (const t of c.niceIncludes) if (!has(out.niceToHave, t)) return fail(`"${t}" not in niceToHave ${JSON.stringify(out.niceToHave)}`);
+  for (const t of c.mustNotInclude) if (has(all, t)) return fail(`"${t}" was added but the JD does not ask for it`);
+  if (c.maxTerms !== undefined && all.length > c.maxTerms) return fail(`${all.length} terms from a JD that names no skills`);
+  return { id: c.id, pass: true };
 }

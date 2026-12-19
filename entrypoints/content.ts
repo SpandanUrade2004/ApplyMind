@@ -16,6 +16,7 @@ import {
   type FrameFillResult,
   type PageReport,
 } from '@/lib/messages';
+import { readJd, type PageJd } from '@/lib/jd';
 import { readJobInfo } from '@/lib/jobInfo';
 import type { FillDecision } from '@/lib/matcher';
 import { isApplyButton } from '@/lib/metrics';
@@ -39,8 +40,16 @@ let scannedForEdits = false;
 /** Identifies this page load, so metrics of multi-page forms and iframes add up without double counting. */
 const pageId = newId();
 
+/** The page's JD, read once per page load (it is a full-page scan). */
+let jdCache: PageJd | null | undefined;
+function pageJd(): PageJd | undefined {
+  if (jdCache === undefined) jdCache = readJd(document, pickAdapter(location.href)) ?? null;
+  return jdCache ?? undefined;
+}
+
 function pageReport(): PageReport {
-  return { pageId, metrics: tracker.metrics(), job: readJobInfo(document, pickAdapter(location.href)) };
+  const jd = pageJd()?.text;
+  return { pageId, metrics: tracker.metrics(), job: readJobInfo(document, pickAdapter(location.href)), ...(jd ? { jd } : {}) };
 }
 
 function tooltipFor(item: FillReportItem): string {
@@ -79,14 +88,15 @@ async function fill(): Promise<FrameFillResult> {
   const kinds = new Map(fields.map((f) => [f.fieldId, f.kind]));
 
   // Step 1: fill what rules know right away, so the page is useful while the AI step runs.
-  const rules = await sendMessage('matchFields', { fields, url });
+  const jd = pageJd()?.text;
+  const rules = await sendMessage('matchFields', { fields, url, ...(jd ? { jd } : {}) });
   if (!rules?.ok) return rules ?? { ok: false, error: 'ApplyMind background did not answer — try again.' };
   let items = await apply(rules.decisions, kinds, frame);
   tracker.register(fields, handles, items);
 
   // Steps 2–4: answer bank, then one AI call for what is left; apply only the fields that changed.
   if (!items.some((i) => i.status === 'needs_you')) return { ok: true, url, items, page: pageReport() };
-  const ai = await sendMessage('matchRest', { fields, decisions: rules.decisions, url }).catch((e: unknown) => ({
+  const ai = await sendMessage('matchRest', { fields, decisions: rules.decisions, url, ...(jd ? { jd } : {}) }).catch((e: unknown) => ({
     ok: false as const,
     error: e instanceof Error ? e.message : String(e),
   }));
@@ -227,6 +237,10 @@ export default defineContentScript({
         return n;
       },
       report: () => ({ ...pageReport(), url: location.href }),
+      readJd: () => {
+        const jd = pageJd();
+        return { url: location.href, ...(jd ? { jd } : {}), job: readJobInfo(document, pickAdapter(location.href)) };
+      },
       snapshot: () => {
         const entries = tracker.snapshot();
         tracker.markFlushed(entries);

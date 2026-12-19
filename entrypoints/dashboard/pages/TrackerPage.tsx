@@ -154,6 +154,7 @@ function Table({ apps }: { apps: Application[] }) {
             <th className="px-3 py-2 font-normal">Company / role</th>
             <th className="px-3 py-2 font-normal">Status</th>
             <th className="px-3 py-2 font-normal">Applied</th>
+            <th className="px-3 py-2 font-normal">Match</th>
             <th className="px-3 py-2 font-normal">Fill time</th>
             <th className="px-3 py-2 font-normal">Auto-filled</th>
             <th className="px-3 py-2 font-normal">By you</th>
@@ -194,6 +195,7 @@ function Row({ app }: { app: Application }) {
           </Select>
         </td>
         <td className="whitespace-nowrap px-3 py-2">{new Date(app.appliedOn).toLocaleDateString()}</td>
+        <td className="px-3 py-2">{app.matchScore === undefined ? '—' : app.matchScore}</td>
         <td className="whitespace-nowrap px-3 py-2">{formatDuration(app.fillDurationSec)}</td>
         <td className="whitespace-nowrap px-3 py-2">
           {app.fieldsAutoFilled} / {app.fieldsTotal}
@@ -221,8 +223,14 @@ function Row({ app }: { app: Application }) {
       </tr>
       {open ? (
         <tr>
-          <td colSpan={8} className="px-3 pb-3">
+          <td colSpan={9} className="px-3 pb-3">
             <Textarea key={`n-${app.notes ?? ''}`} defaultValue={app.notes ?? ''} placeholder="Notes: interview rounds, contacts, what to prepare…" aria-label="Notes" onBlur={(e) => set(app.id, { notes: e.target.value.trim() || undefined })} />
+            {app.jdText ? (
+              <details className="mt-2 text-xs">
+                <summary className="cursor-pointer text-muted-foreground">Job description</summary>
+                <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 font-sans">{app.jdText}</pre>
+              </details>
+            ) : null}
           </td>
         </tr>
       ) : null}
@@ -268,6 +276,7 @@ function Kanban({ apps }: { apps: Application[] }) {
                 <div className="text-muted-foreground">
                   {new Date(a.appliedOn).toLocaleDateString()} · {formatDuration(a.fillDurationSec)}
                   {a.followUpOn ? ` · follow up ${new Date(a.followUpOn).toLocaleDateString()}` : ''}
+                  {a.matchScore !== undefined ? ` · match ${a.matchScore}` : ''}
                 </div>
                 {/* Keyboard and touch: dragging is optional. */}
                 <StatusSelect app={a} className="h-7 w-full text-xs" />

@@ -1,0 +1,50 @@
+[
+ {
+  "id": "jd-apm",
+  "text": "Associate Product Manager (fresher), Bengaluru. You will write PRDs, define KPIs with engineering and run A/B tests. Must have: SQL and strong written communication. Good to have: Figma, Python.",
+  "mustInclude": [
+   "PRD",
+   "KPIs",
+   "A/B tests",
+   "SQL"
+  ],
+  "niceIncludes": [
+   "Figma",
+   "Python"
+  ],
+  "mustNotInclude": [
+   "Java",
+   "Kubernetes",
+   "Machine Learning"
+  ]
+ },
+ {
+  "id": "jd-genai",
+  "text": "GenAI Engineer Intern. Build RAG pipelines with LangChain and a vector database, evaluate LLM outputs, ship FastAPI services. Requirements: Python, prompt engineering. Bonus: Docker, AWS.",
+  "mustInclude": [
+   "Python",
+   "RAG",
+   "LLM"
+  ],
+  "niceIncludes": [
+   "Docker",
+   "AWS"
+  ],
+  "mustNotInclude": [
+   "Java",
+   "Tableau",
+   "React"
+  ]
+ },
+ {
+  "id": "jd-vague",
+  "text": "We are a fast-growing startup looking for passionate, hardworking people who love to learn and grow with us. Join our amazing culture! Contact hr@example.com or +91 98765 43210.",
+  "mustInclude": [],
+  "niceIncludes": [],
+  "mustNotInclude": [
+   "Python",
+   "SQL"
+  ],
+  "maxTerms": 3
+ }
+]

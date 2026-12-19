@@ -1,5 +1,6 @@
 // Zod schemas for every stored record (section 6). `satisfies` keeps them in step with lib/types.ts.
 import { z } from 'zod';
+import { extractJdOutputSchema } from './prompts/extract_jd';
 import { DEFAULT_THRESHOLDS, PROVIDER_LABELS, type ProviderId, DEFAULT_CUSTOM_BASE_URL } from './constants';
 import { FIELD_TYPES } from './fieldTypes';
 import type {
@@ -213,6 +214,10 @@ export const pinnedJdSchema = z.object({
   company: z.string().optional(),
   role: z.string().optional(),
   pinnedAt: z.number(),
+  source: z.enum(['site', 'jsonld', 'heuristic', 'pasted']).optional(),
+  extracted: extractJdOutputSchema.optional(),
+  analysisError: z.string().optional(),
+  track: trackSchema.optional(),
 }) satisfies z.ZodType<PinnedJd>;
 
 const providerIds = Object.keys(PROVIDER_LABELS) as [ProviderId, ...ProviderId[]];

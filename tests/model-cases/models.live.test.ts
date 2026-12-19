@@ -8,10 +8,10 @@ import { db } from '@/lib/db';
 import { LLM_CLASSIFIABLE_FIELD_TYPES } from '@/lib/fieldTypes';
 import { isConfigured, runTask, testConnection, type TaskResult } from '@/lib/llm';
 import { parseProfileJson } from '@/lib/profile';
-import { classifyFieldsPrompt, draftOpenAnswersPrompt } from '@/lib/prompts';
+import { classifyFieldsPrompt, draftOpenAnswersPrompt, extractJdPrompt } from '@/lib/prompts';
 import { assertNoPII } from '@/lib/redact';
 import { settingsSchema } from '@/lib/schemas';
-import { classifyCaseSchema, draftCaseSchema, PASS_RATE, passRate, scoreClassify, scoreDraft, withIdentity, type CaseResult, type DraftCase } from './score';
+import { classifyCaseSchema, draftCaseSchema, extractJdCaseSchema, scoreExtractJd, PASS_RATE, passRate, scoreClassify, scoreDraft, withIdentity, type CaseResult, type DraftCase } from './score';
 
 const load = (f: string) => JSON.parse(readFileSync(`tests/model-cases/${f}.json`, 'utf8')) as unknown;
 const env = process.env;
@@ -97,14 +97,21 @@ describe('model cases (live provider)', () => {
       draftResults.push(...group.map((c) => (res.ok ? scoreDraft(c, res.output) : { id: c.id, pass: false, why: res.error })));
     }
 
+    const jdResults: CaseResult[] = [];
+    for (const c of extractJdCaseSchema.array().parse(load('extract_jd'))) {
+      const res = await run(`extract_jd ${c.id}`, () => runTask(extractJdPrompt, { text: c.text }, ctx));
+      jdResults.push(res.ok ? scoreExtractJd(c, res.output) : { id: c.id, pass: false, why: res.error });
+    }
+
     const logs = await db.requestLog.toArray();
-    const all = [...classifyResults, ...draftResults];
+    const all = [...classifyResults, ...draftResults, ...jdResults];
     const line = (name: string, r: CaseResult[]) => `${name.padEnd(20)} ${r.filter((x) => x.pass).length}/${r.length}  ${(passRate(r) * 100).toFixed(0)}%`;
     report(
       [
         `Model cases — ${settings.provider} · ${settings.model}`,
         line('classify_fields', classifyResults),
         line('draft_open_answers', draftResults),
+        line('extract_jd', jdResults),
         line('TOTAL', all),
         ...all.filter((r) => !r.pass).map((r) => `  ✗ ${r.id}: ${r.why}`),
       ].join('\n'),

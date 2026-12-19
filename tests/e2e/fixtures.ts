@@ -58,7 +58,7 @@ export { expect } from '@playwright/test';
 /** Imports data/profile.example.json through the dashboard's real Import button. */
 export async function importExampleProfile(extPage: Page): Promise<void> {
   await extPage.getByText('No profile yet').waitFor();
-  await extPage.locator('input[type="file"]').setInputFiles(path.resolve('data/profile.example.json'));
+  await extPage.locator('input[type="file"][accept*="json"]').setInputFiles(path.resolve('data/profile.example.json'));
   await extPage.getByText('Imported profile.example.json').waitFor();
 }
 

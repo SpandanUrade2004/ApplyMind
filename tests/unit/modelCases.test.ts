@@ -5,18 +5,19 @@ import { LLM_CLASSIFIABLE_FIELD_TYPES } from '@/lib/fieldTypes';
 import { parseProfileJson } from '@/lib/profile';
 import { draftOpenAnswersPrompt } from '@/lib/prompts';
 import { assertNoPII, makeRedactor } from '@/lib/redact';
-import { classifyCaseSchema, draftCaseSchema, passRate, scoreClassify, scoreDraft, withIdentity } from '../model-cases/score';
+import { classifyCaseSchema, draftCaseSchema, extractJdCaseSchema, scoreExtractJd, passRate, scoreClassify, scoreDraft, withIdentity } from '../model-cases/score';
 
 const load = (f: string) => JSON.parse(readFileSync(`tests/model-cases/${f}.json`, 'utf8')) as unknown;
 const classify = classifyCaseSchema.array().parse(load('classify_fields'));
 const drafts = draftCaseSchema.array().parse(load('draft_open_answers'));
+const jds = extractJdCaseSchema.array().parse(load('extract_jd'));
 const parsed = parseProfileJson(readFileSync('data/profile.example.json', 'utf8'));
 if (!parsed.ok) throw new Error(parsed.errors.join('\n'));
 const { identity } = parsed.profile;
 
 describe('model case files', () => {
   it('has 30–50 cases with unique ids and real field types', () => {
-    const all = [...classify, ...drafts];
+    const all = [...classify, ...drafts, ...jds];
     expect(all.length).toBeGreaterThanOrEqual(30);
     expect(all.length).toBeLessThanOrEqual(50);
     expect(new Set(classify.map((c) => c.id)).size).toBe(classify.length);
@@ -59,5 +60,15 @@ describe('scoring', () => {
     expect(scoreDraft(by('no-new-numbers'), out('no-new-numbers', 'It cut churn by 20%.')).pass).toBe(false);
     expect(scoreDraft(by('no-facts'), out('no-facts', '', 0)).pass).toBe(true);
     expect(scoreDraft(by('no-facts'), out('no-facts', 'I led many teams.', 0.9)).pass).toBe(false);
+  });
+});
+
+describe('extract_jd scoring', () => {
+  const c = jds.find((x) => x.id === 'jd-apm')!;
+  const out = (mustHave: string[], niceToHave: string[]) => ({ company: null, role: null, mustHave, niceToHave, keywords: [], seniority: null, location: null });
+  it('synonyms count; invented skills fail', () => {
+    expect(scoreExtractJd(c, out(['PRDs', 'KPI', 'A/B testing', 'SQL'], ['Figma', 'Python'])).pass).toBe(true);
+    expect(scoreExtractJd(c, out(['PRDs', 'KPI', 'A/B testing', 'SQL', 'Java'], ['Figma', 'Python'])).pass).toBe(false);
+    expect(scoreExtractJd(c, out(['PRDs', 'KPI', 'SQL'], ['Figma', 'Python'])).pass).toBe(false);
   });
 });

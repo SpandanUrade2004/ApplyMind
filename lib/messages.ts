@@ -31,7 +31,11 @@ export interface PageReport {
   metrics: PageMetrics;
   /** Company / role read from the page itself. */
   job: { company?: string; role?: string };
+  /** JD text on this page, if it has one. */
+  jd?: string;
 }
+
+export type PinResult = { ok: true; pinned: import('./types').PinnedJd } | Fail;
 
 /**
  * Why values are sent: 'submit' = the application was sent (logs it); 'click' = some other button (saves
@@ -52,6 +56,8 @@ export interface ContentApi {
   /** Latest tracked values not yet saved; marks them saved. */
   snapshot: () => CapturedField[];
   report: () => PageReport & { url: string };
+  /** The JD and job names on this frame's page (for Pin JD). */
+  readJd: () => { url: string; jd?: { text: string; source: 'site' | 'jsonld' | 'heuristic' }; job: { company?: string; role?: string } };
   edit: (fieldId: string, action: EditAction, value?: string) => Promise<EditResult>;
 }
 
@@ -75,10 +81,10 @@ export interface MessageMap {
   fillTab: { req: { tabId?: number }; res: { ok: true; counts: FillCounts; aiNote?: string } | Fail };
   revertTab: { req: { tabId?: number }; res: { ok: true; reverted: number } | Fail };
   /** Step 1: rules only (fast, local). */
-  matchFields: { req: { fields: ScannedField[]; url: string }; res: { ok: true; decisions: FillDecision[] } | Fail };
+  matchFields: { req: { fields: ScannedField[]; url: string; jd?: string }; res: { ok: true; decisions: FillDecision[] } | Fail };
   /** Steps 2–4: answer bank (local embeddings + guard), then one batched AI call for what is still open. */
   matchRest: {
-    req: { fields: ScannedField[]; decisions: FillDecision[]; url: string };
+    req: { fields: ScannedField[]; decisions: FillDecision[]; url: string; jd?: string };
     /** `draftsJob` is set when a drafts request is still running: collect it with `collectDrafts`. */
     res: ({ ok: true; decisions: FillDecision[]; draftsJob?: string } & PageContext) | Fail;
   };
@@ -96,6 +102,17 @@ export interface MessageMap {
   saveAnswers: { req: { url: string; entries: CapturedField[]; trigger: FlushTrigger; page: PageReport }; res: SaveAnswersResult };
   /** From the side panel's Save answers button. */
   saveAnswersTab: { req: { tabId?: number }; res: SaveAnswersResult };
+  /** Side panel: pin the JD of this tab (read locally), then analyse it with extract_jd. */
+  pinJdTab: { req: { tabId?: number }; res: PinResult };
+  /** Side panel: pin pasted JD text. */
+  pinJdText: { req: { text: string; url?: string }; res: PinResult };
+  /** Side panel: run extract_jd again on the pinned JD. */
+  analyzeJd: { req: Record<string, never>; res: PinResult };
+  /** Dashboard: resume text (read from a PDF there) → identity read locally + parse_resume for the rest. */
+  parseResume: {
+    req: { text: string };
+    res: { ok: true; identity: import('./resume').FoundIdentity; parsed: import('./prompts/parse_resume').ParseResumeOutput; dropped: number } | Fail;
+  };
   /** Side panel's "Mark as applied", for sites whose submit button is not recognised. */
   logApplicationTab: { req: { tabId?: number }; res: { ok: true; company: string; role: string } | Fail };
   editField: { req: { tabId: number; fieldId: string; action: EditAction; value?: string }; res: EditResult };

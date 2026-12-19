@@ -19,6 +19,8 @@ export interface ApplySession {
   lastActivity: number;
   company?: string;
   role?: string;
+  /** JD text read from the form's pages, if any. */
+  jdText?: string;
   /** Latest counts per page load, so multi-page forms and iframes add up. */
   pages: Record<string, PageMetrics>;
 }
