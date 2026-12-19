@@ -1,10 +1,11 @@
 // Settings → Backup: export everything (except API keys) to a file, and restore it.
 import { useRef, useState } from 'react';
-import { Download, Upload } from 'lucide-react';
+import { browser } from 'wxt/browser';
+import { Download, Trash2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { buildBackup, mergeSettings, parseBackup, restoreTables, type Counts } from '@/lib/backup';
-import { db } from '@/lib/db';
+import { db, TABLE_NAMES } from '@/lib/db';
 import { getSettings, saveSettings } from '@/lib/settings';
 import type { Settings } from '@/lib/types';
 
@@ -79,6 +80,38 @@ export function BackupCard({ onRestored }: { onRestored: (s: Settings) => void }
           />
         </div>
         {msg ? <Alert variant={msg.kind}>{msg.text}</Alert> : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Settings → Clear all data: every table, settings and keys, after a clear confirmation. */
+export function ClearDataCard({ onCleared }: { onCleared: () => void }) {
+  const [msg, setMsg] = useState<string | null>(null);
+  async function clearAll() {
+    const ok = window.confirm(
+      'Delete everything ApplyMind stores in this browser?\n\nYour profile, answer bank, applications, resumes, the request log and all settings, including API keys, will be deleted. This cannot be undone.\n\nExport a backup first if you may want it back.',
+    );
+    if (!ok) return;
+    await db.transaction('rw', TABLE_NAMES.map((t) => db.table(t)), async () => {
+      for (const t of TABLE_NAMES) await db.table(t).clear();
+    });
+    await browser.storage.local.clear();
+    await browser.storage.session.clear();
+    setMsg('Everything was deleted.');
+    onCleared();
+  }
+  return (
+    <Card className="border-red-200">
+      <CardHeader>
+        <CardTitle>Clear all data</CardTitle>
+        <CardDescription>Deletes everything ApplyMind stores in this browser, including API keys. Export a backup first.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <Button variant="outline" className="self-start border-red-300 text-red-700" onClick={() => void clearAll()}>
+          <Trash2 /> Clear all data
+        </Button>
+        {msg ? <Alert variant="success">{msg}</Alert> : null}
       </CardContent>
     </Card>
   );

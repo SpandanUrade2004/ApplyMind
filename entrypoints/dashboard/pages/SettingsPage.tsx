@@ -12,7 +12,7 @@ import { sendMessage, type TestConnectionResult } from '@/lib/messages';
 import { providersWithKey, switchProvider } from '@/lib/providerSetup';
 import { getSettings, saveSettings } from '@/lib/settings';
 import type { Settings } from '@/lib/types';
-import { BackupCard } from './BackupCard';
+import { BackupCard, ClearDataCard } from './BackupCard';
 
 export function SettingsPage() {
   const [s, setS] = useState<Settings | null>(null);
@@ -218,6 +218,14 @@ export function SettingsPage() {
       <BackupCard
         onRestored={(next) => {
           setS(next);
+          setSaved(false);
+          setTest(null);
+        }}
+      />
+
+      <ClearDataCard
+        onCleared={() => {
+          void getSettings().then(setS);
           setSaved(false);
           setTest(null);
         }}

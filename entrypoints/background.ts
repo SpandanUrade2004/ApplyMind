@@ -8,7 +8,7 @@ import { DRAFT_CONCURRENCY, draftQuestion } from '@/lib/draftStream';
 import type { DraftOpenAnswersInput, DraftOpenAnswersOutput } from '@/lib/prompts/draft_open_answers';
 import type { FillDecision } from '@/lib/matcher';
 import type { Profile, ScannedField, Settings } from '@/lib/types';
-import { bankCandidates, matchFromBank, usableAnswer, type BankResult, type PastAnswer } from '@/lib/bank';
+import { bankCandidates, matchFromBank, questionTexts, usableAnswer, type BankResult, type PastAnswer } from '@/lib/bank';
 import { CLASSIFY_TIMEOUT_MS, EMBEDDING_MODEL } from '@/lib/constants';
 
 const BREAKER_KEY = 'breaker';
@@ -160,9 +160,18 @@ async function embedStaleAnswers(all: boolean): Promise<{ ok: true; embedded: nu
   let embedded = 0;
   for (let i = 0; i < stale.length; i += 64) {
     const batch = stale.slice(i, i + 64);
-    const emb = await embedLabels(batch.map((a) => a.question));
+    // Each answer's question and its other wordings (merged answers), in one call.
+    const emb = await embedLabels(batch.flatMap(questionTexts));
     if (!emb.ok) return emb;
-    await db.answers.bulkPut(batch.map((a, k) => ({ ...a, embedding: emb.vectors[k]!, embeddingModel: EMBEDDING_MODEL })));
+    let k = 0;
+    await db.answers.bulkPut(
+      batch.map((a) => ({
+        ...a,
+        embedding: emb.vectors[k++]!,
+        ...(a.variants ? { variants: a.variants.map((v) => ({ question: v.question, embedding: emb.vectors[k++]! })) } : {}),
+        embeddingModel: EMBEDDING_MODEL,
+      })),
+    );
     embedded += batch.length;
   }
   return { ok: true, embedded };

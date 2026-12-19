@@ -2,7 +2,7 @@
 // An existing answer is the same question if it has the same field type + normalized text, or (with embeddings)
 // similarity ≥ 0.92 that also passes the matching guard. Otherwise a new answer is created.
 import { EMBEDDING_MODEL, SAME_QUESTION_SIMILARITY } from './constants';
-import { cosine } from './embedText';
+import { bestScore } from './bank';
 import { classifyField, FIELD_TYPE_SPECS, normalizeLabel, type FieldType } from './fieldTypes';
 import { guardMatch } from './guard';
 import type { FillSource } from './matcher';
@@ -135,8 +135,8 @@ function nearestSame(label: string, type: FieldType, v: number[], existing: Answ
   for (const a of existing) {
     if (a.embeddingModel !== EMBEDDING_MODEL || !a.embedding.length) continue;
     if (a.fieldType !== type && a.fieldType !== 'unknown' && type !== 'unknown') continue;
-    const s = cosine(v, a.embedding);
-    if (s >= SAME_QUESTION_SIMILARITY && (!best || s > best.s) && guardMatch(label, a.question).ok) best = { a, s };
+    const { score: s, question } = bestScore(v, a);
+    if (s >= SAME_QUESTION_SIMILARITY && (!best || s > best.s) && guardMatch(label, question).ok) best = { a, s };
   }
   return best?.a;
 }

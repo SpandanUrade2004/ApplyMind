@@ -110,6 +110,8 @@ export interface Answer {
   draftOnly: boolean;
   needsConfirm: boolean;
   options?: string[];
+  /** Other wordings of the same question (kept when answers are merged), each embedded with `embeddingModel`. */
+  variants?: Array<{ question: string; embedding: number[] }>;
   timesUsed: number;
   lastUsed: number;
   sourceSite: string;

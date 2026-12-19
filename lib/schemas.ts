@@ -133,6 +133,7 @@ export const answerSchema = z.object({
   draftOnly: z.boolean(),
   needsConfirm: z.boolean(),
   options: z.array(z.string()).optional(),
+  variants: z.array(z.object({ question: z.string(), embedding: z.array(z.number()) })).optional(),
   timesUsed: z.number().int().nonnegative(),
   lastUsed: z.number(),
   sourceSite: z.string(),

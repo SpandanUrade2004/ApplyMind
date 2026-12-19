@@ -10,7 +10,8 @@ test('a submit after Fill is logged once in the Tracker, with metrics', async ({
   await page.evaluate(() => document.addEventListener('submit', (e) => e.preventDefault()));
   const submit = () =>
     page.evaluate(() => document.querySelector('#q-city')!.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
-  const rows = extPage.locator('main li');
+  const rows = extPage.locator('tbody tr');
+  const byYou = () => rows.first().locator('td').nth(5);
   await extPage.evaluate(() => (location.hash = '#/tracker'));
   await expect(extPage.getByText('No applications yet')).toBeVisible();
 
@@ -21,12 +22,12 @@ test('a submit after Fill is logged once in the Tracker, with metrics', async ({
   await submit();
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('internshala.com');
-  await expect(rows.first()).toContainText('0 by you');
+  await expect(byYou()).toHaveText('0');
 
   // The user changes one auto-filled value and submits again: same application, new counts.
   await page.locator('#q-stipend').fill('25000');
   await submit();
-  await expect(rows.first()).toContainText('1 by you');
+  await expect(byYou()).toHaveText('1');
   await expect(rows).toHaveCount(1);
 });
 

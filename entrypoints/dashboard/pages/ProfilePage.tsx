@@ -1,15 +1,15 @@
 // Profile (section 13.3): import from JSON, warn about TODOs, edit and save.
-// Identity, education, screening and skills have form fields; experience, projects and the rest
-// are edited as JSON for now (full form editors come with the week 6 dashboard work).
+// Every section has form fields (experience, projects and the rest in ProfileSections.tsx).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AlertTriangle, FileUp, Plus, Save, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Field, Input, Select, Textarea } from '@/components/ui/form';
+import { Field, Input, Select } from '@/components/ui/form';
 import { TRACKS } from '@/lib/constants';
 import { db, getProfile, saveProfile } from '@/lib/db';
 import { findProfileTodos, parseProfileJson, validateProfile } from '@/lib/profile';
+import { ExperienceEditor, OtherEditor, ProjectEditor } from './ProfileSections';
 import type { EducationEntry, Profile, SkillEntry, WorkMode } from '@/lib/types';
 
 const EMPTY_PROFILE: Profile = {
@@ -29,13 +29,6 @@ const EMPTY_PROFILE: Profile = {
   updatedAt: 0,
 };
 
-type AdvancedKeys = 'experience' | 'projects' | 'certifications' | 'languages' | 'summaryByTrack';
-
-function advancedJson(p: Profile): string {
-  const { experience, projects, certifications, languages, summaryByTrack } = p;
-  return JSON.stringify({ experience, projects, certifications, languages, summaryByTrack }, null, 2);
-}
-
 const splitList = (s: string) =>
   s
     .split(',')
@@ -47,7 +40,6 @@ const optNum = (s: string): number | undefined => (s.trim() === '' || Number.isN
 export function ProfilePage() {
   const stored = useLiveQuery(() => getProfile(), []);
   const [draft, setDraft] = useState<Profile | null>(null);
-  const [advanced, setAdvanced] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -55,7 +47,6 @@ export function ProfilePage() {
   useEffect(() => {
     if (stored && !draft) {
       setDraft(stored);
-      setAdvanced(advancedJson(stored));
     }
   }, [stored, draft]);
 
@@ -70,21 +61,13 @@ export function ProfilePage() {
     }
     await saveProfile(res.profile);
     setDraft(res.profile);
-    setAdvanced(advancedJson(res.profile));
     setErrors([]);
     setNotice(`Imported ${file.name}.`);
   }
 
   async function save() {
     if (!draft) return;
-    let extra: Pick<Profile, AdvancedKeys>;
-    try {
-      extra = JSON.parse(advanced) as Pick<Profile, AdvancedKeys>;
-    } catch (e) {
-      setErrors([`Experience / projects JSON is not valid: ${(e as Error).message}`]);
-      return;
-    }
-    const res = validateProfile({ ...draft, ...extra, updatedAt: Date.now() });
+    const res = validateProfile({ ...draft, updatedAt: Date.now() });
     if (!res.ok) {
       setErrors(res.errors);
       setNotice(null);
@@ -128,7 +111,6 @@ export function ProfilePage() {
             variant="ghost"
             onClick={() => {
               setDraft(EMPTY_PROFILE);
-              setAdvanced(advancedJson(EMPTY_PROFILE));
             }}
           >
             Start empty
@@ -413,15 +395,9 @@ export function ProfilePage() {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Experience, projects, certifications, languages, summaries</CardTitle>
-          <CardDescription>Edited as JSON for now. Bullets need an id, text and tracks.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Textarea className="min-h-96 font-mono text-xs" value={advanced} onChange={(e) => setAdvanced(e.target.value)} spellCheck={false} />
-        </CardContent>
-      </Card>
+      <ExperienceEditor items={draft.experience} onChange={(experience) => setDraft({ ...draft, experience })} />
+      <ProjectEditor items={draft.projects} onChange={(projects) => setDraft({ ...draft, projects })} />
+      <OtherEditor profile={draft} onChange={(patch) => setDraft({ ...draft, ...patch })} />
 
       <div className="flex justify-end gap-2">
         <Button

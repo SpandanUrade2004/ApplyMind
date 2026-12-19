@@ -6,7 +6,10 @@ import { Ban, Check, CheckCircle2, ClipboardCheck, LayoutDashboard, Loader2, Pen
 import { Button } from '@/components/ui/button';
 import { Alert, Badge } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/form';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { findDuplicate } from '@/lib/applications';
 import { APP_NAME } from '@/lib/constants';
+import { db } from '@/lib/db';
 import { summarizeCounts as summary, type FillStatus } from '@/lib/matcher';
 import { fillStateKey, sendMessage, stageKey, type EditAction, type FillReportItem, type TabFillState } from '@/lib/messages';
 import { getSettings, saveSettings } from '@/lib/settings';
@@ -145,6 +148,15 @@ export default function App() {
     setSiteDisabled(current.has('*'));
   }
 
+  // Section 8.7: same company + role in the last 60 days (not counting this form, if it was already logged).
+  const duplicate = useLiveQuery(
+    async () =>
+      state?.company && state.role
+        ? findDuplicate((await db.applications.toArray()).filter((a) => a.appliedOn < state.startedAt), state.company, state.role, Date.now())
+        : undefined,
+    [state?.company, state?.role, state?.startedAt],
+  );
+
   const grouped = ORDER.map((status) => ({ status, items: state?.items.filter((i) => i.status === status) ?? [] })).filter(
     (g) => g.items.length,
   );
@@ -165,6 +177,12 @@ export default function App() {
       {error ? <Alert variant="error">{error}</Alert> : null}
       {info ? <Alert variant="info">{info}</Alert> : null}
       {siteDisabled ? <Alert variant="warning">ApplyMind is turned off on {tab ? siteKey(tab.url) : 'this site'}.</Alert> : null}
+      {duplicate ? (
+        <Alert variant="warning">
+          You already applied for {duplicate.role} at {duplicate.company} on {new Date(duplicate.appliedOn).toLocaleDateString()} (status:{' '}
+          {duplicate.status}). Check before applying again.
+        </Alert>
+      ) : null}
       {state?.company || state?.role ? (
         <p className="text-xs text-muted-foreground">
           Form for {[state.role, state.company].filter(Boolean).join(' at ')}

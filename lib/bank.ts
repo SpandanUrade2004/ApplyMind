@@ -32,7 +32,22 @@ const MAX_PAST = 3;
 const pct = (x: number) => x.toFixed(2);
 
 export function usableAnswer(a: Answer): boolean {
-  return a.embeddingModel === EMBEDDING_MODEL && a.embedding.length > 0;
+  return a.embeddingModel === EMBEDDING_MODEL && a.embedding.length > 0 && (a.variants ?? []).every((v) => v.embedding.length > 0);
+}
+
+/** Every wording of an answer's question (merged answers have several). */
+export function questionTexts(a: Answer): string[] {
+  return [a.question, ...(a.variants ?? []).map((v) => v.question)];
+}
+
+/** Best similarity over all wordings, and the wording that scored it (the guard checks that one). */
+export function bestScore(v: number[], a: Answer): { score: number; question: string } {
+  let best = { score: cosine(v, a.embedding), question: a.question };
+  for (const x of a.variants ?? []) {
+    const s = cosine(v, x.embedding);
+    if (s > best.score) best = { score: s, question: x.question };
+  }
+  return best;
 }
 
 /** Fields the bank may try: unresolved, empty, not identity, consent or file. */
@@ -70,7 +85,7 @@ export function matchFromBank(
 
     const scored = bank
       .filter((a) => compatible(d.fieldType, a))
-      .map((a) => ({ a, score: cosine(v, a.embedding) }))
+      .map((a) => ({ a, ...bestScore(v, a) }))
       .filter((x) => x.score >= t.suggest)
       .sort((x, y) => y.score - x.score);
 
@@ -79,14 +94,14 @@ export function matchFromBank(
     if (open.length) {
       pastAnswers.set(
         d.fieldId,
-        open.slice(0, MAX_PAST).map((x) => ({ question: x.a.question, answer: x.a.answer })),
+        open.slice(0, MAX_PAST).map((x) => ({ question: x.question, answer: x.a.answer })),
       );
     }
 
     let rejected: string | undefined;
-    for (const { a, score } of scored) {
+    for (const { a, score, question } of scored) {
       if (a.type === 'open' || a.draftOnly) continue;
-      const g = guardMatch(f.label, a.question);
+      const g = guardMatch(f.label, question);
       if (!g.ok) {
         rejected ??= `Similar saved answer skipped: ${g.reason}`;
         continue;
@@ -107,7 +122,7 @@ export function matchFromBank(
         value: formatted.value,
         source: 'bank',
         confidence: score,
-        note: `answer bank ${pct(score)}: "${a.question}"${why}${formatted.suggestion ? ` (${formatted.suggestion})` : ''}`,
+        note: `answer bank ${pct(score)}: "${question}"${why}${formatted.suggestion ? ` (${formatted.suggestion})` : ''}`,
       };
     }
     return rejected ? { ...d, note: rejected } : d;
