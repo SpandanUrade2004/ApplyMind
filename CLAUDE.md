@@ -714,7 +714,7 @@ Claude Code: tick items as they are completed and note anything left over.
   - Done: `metrics.ts`, application logging on submit / Mark as applied, `jobInfo.ts`, Tracker list with the MVP gate, model-case files + scoring + `pnpm test:models`.
   - Model cases, run 1 of 2 (2026-12-16): gemini-robotics-er-2-preview (Google, through FreeLLMAPI) 47/47, no identity value in any prompt. Run 2 must be a model from another company (e.g. Llama on Groq): the same Google model family through another route does not test cross-model consistency.
   - Left over: the second model-case run, and fixing whatever it shows.
-- [ ] Week 6 — Dashboard — code done 2026-12-19 (typecheck clean, 327 unit tests, 10 e2e tests). Waiting on: the user trying the new dashboard pages.
+- [ ] Week 6 — Dashboard — code done 2026-12-19 (typecheck clean, 327 unit tests, 9 e2e tests). Waiting on: the user trying the new dashboard pages.
   - Done: Tracker table + kanban (drag or status menu), filters by status / site / track / text, notes, follow-up dates with a due-today banner, track per application, resume link (when versions exist), MVP gate; Answer bank search, edit, delete, merge (with variants), lock, needsConfirm, draftOnly, Re-embed all; backup export / restore (2026-12-16) and Clear all data; What was sent with Provider health (2026-12-19); side-panel duplicate warning; form editors for experience, projects, certifications, languages and summaries.
 - [ ] Week 7 — JD and matching
 - [ ] Week 8 — Tailoring and export
