@@ -5,6 +5,8 @@
   "private": true,
   "description": "AI job application autofill + answer bank + honest resume tailoring",
   "type": "module",
+  "repository": "github:SpandanUrade2004/ApplyMind",
+  "engines": { "node": ">=22" },
   "scripts": {
     "dev": "wxt",
     "build": "wxt build",
@@ -16,6 +18,7 @@
     "test:e2e": "wxt build && playwright test",
     "test:embed": "wxt build && EMBED_E2E=1 playwright test tests/e2e/embed.spec.ts",
     "test:models": "node scripts/test-models.mjs",
+    "demo": "wxt build && playwright test -c scripts/demo/playwright.config.ts",
     "probe:speed": "MODEL_PROBE=1 vitest run tests/model-cases/speed.probe.test.ts"
   },
   "dependencies": {
@@ -35,6 +38,7 @@
     "pdfjs-dist": "^6.5.438",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
+    "recharts": "^3.11.3",
     "tailwind-merge": "^3.7.3",
     "zod": "^4.6.7"
   },
@@ -46,6 +50,7 @@
     "@types/react-dom": "^19.2.3",
     "@wxt-dev/module-react": "^1.1.5",
     "fake-indexeddb": "^6.2.9",
+    "gifenc": "^1.0.3",
     "jsdom": "^31.2.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3",

@@ -42,6 +42,13 @@ test('Tracker views and Answer bank editing', async ({ extPage }, info) => {
   await expect(extPage.getByRole('region', { name: 'offer' }).locator('article')).toHaveCount(1);
   await expect(applied.locator('article')).toHaveCount(0);
 
+  // Insights, from the same rows (one of the two is now an offer, the other an interview).
+  await extPage.evaluate(() => (location.hash = '#/insights'));
+  await expect(extPage.getByText('2 of 2', { exact: true })).toBeVisible();
+  await expect(extPage.getByRole('region', { name: 'Moved forward, by site' })).toContainText('100% (2 of 2)');
+  await expect(extPage.locator('.recharts-bar-rectangle').first()).toBeAttached();
+  await extPage.screenshot({ path: info.outputPath('insights.png'), fullPage: true });
+
   // Answer bank: edit, lock, merge.
   await extPage.evaluate(() => (location.hash = '#/answers'));
   await extPage.locator('main li', { hasText: 'Notice period' }).getByRole('button', { name: 'Edit' }).click();

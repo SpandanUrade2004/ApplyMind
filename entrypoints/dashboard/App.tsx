@@ -1,5 +1,5 @@
 // Dashboard (section 13): left nav + hash routing. Reads/writes Dexie directly.
-import { useEffect, useState, type ComponentType } from 'react';
+import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
 import {
   BarChart3,
   BookOpenText,
@@ -17,7 +17,9 @@ import { AnswerBankPage } from './pages/AnswerBankPage';
 import { ResumesPage } from './pages/ResumesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { TrackerPage } from './pages/TrackerPage';
-import { Placeholder } from './pages/Placeholder';
+
+// The chart library is only loaded with this page.
+const InsightsPage = lazy(() => import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })));
 
 type Route = 'tracker' | 'answers' | 'profile' | 'resumes' | 'insights' | 'sent' | 'settings';
 
@@ -26,7 +28,7 @@ const NAV: Array<{ id: Route; label: string; icon: ComponentType<{ className?: s
   { id: 'answers', label: 'Answer bank', icon: BookOpenText, page: AnswerBankPage },
   { id: 'profile', label: 'Profile', icon: UserRound, page: ProfilePage },
   { id: 'resumes', label: 'Resumes', icon: FileText, page: ResumesPage },
-  { id: 'insights', label: 'Insights', icon: BarChart3, page: () => <Placeholder title="Insights" week={9} /> },
+  { id: 'insights', label: 'Insights', icon: BarChart3, page: InsightsPage },
   { id: 'sent', label: 'What was sent', icon: ScrollText, page: RequestLogPage },
   { id: 'settings', label: 'Settings', icon: SettingsIcon, page: SettingsPage },
 ];
@@ -67,7 +69,9 @@ export default function App() {
       </nav>
       <main className="min-w-0 flex-1 p-8">
         <div className="mx-auto max-w-4xl">
-          <Page />
+          <Suspense fallback={null}>
+            <Page />
+          </Suspense>
         </div>
       </main>
     </div>

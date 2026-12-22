@@ -188,10 +188,6 @@ export function SettingsPage() {
           {threshold('autoFillThreshold', 'Auto-fill from answer bank', 'At or above: filled (green).')}
           {threshold('suggestThreshold', 'Suggest from answer bank', 'Between this and auto-fill: suggestion (yellow).')}
           {threshold('llmConfidenceThreshold', 'AI confidence', 'Below: highlighted for you to check.')}
-          <label className="flex items-center gap-2 text-sm sm:col-span-3">
-            <input type="checkbox" checked={s.assistMode} onChange={(e) => update('assistMode', e.target.checked)} />
-            Assist mode: offer a Fill chip when new questions appear on multi-step forms
-          </label>
         </CardContent>
       </Card>
 
