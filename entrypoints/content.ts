@@ -20,7 +20,7 @@ import { readJd, type PageJd } from '@/lib/jd';
 import { readJobInfo } from '@/lib/jobInfo';
 import type { FillDecision } from '@/lib/matcher';
 import { isApplyButton } from '@/lib/metrics';
-import { currentValueOf, scan, type FieldHandle } from '@/lib/scanner';
+import { currentValueOf, loadComboOptions, scan, type FieldHandle } from '@/lib/scanner';
 import { pickAdapter } from '@/lib/sites';
 import { EditTracker } from '@/lib/tracker';
 import type { ScannedField } from '@/lib/types';
@@ -57,6 +57,10 @@ function tooltipFor(item: FillReportItem): string {
   return `${item.source}${item.note ? ` — ${item.note}` : ''}`;
 }
 
+/** Each field's last decision, so an unchanged one is not applied again (a city search can take seconds). */
+const lastDecision = new Map<string, string>();
+const signature = (d: FillDecision) => JSON.stringify([d.status, d.value, d.note, d.source]);
+
 async function apply(decisions: FillDecision[], kinds: Map<string, ScannedField['kind']>, frame: string): Promise<FillReportItem[]> {
   const items: FillReportItem[] = [];
   tracker.suppress = true;
@@ -64,9 +68,12 @@ async function apply(decisions: FillDecision[], kinds: Map<string, ScannedField[
     for (const d of decisions) {
       const h = handles.get(d.fieldId);
       if (!h) continue;
+      lastDecision.set(d.fieldId, signature(d));
       let item: FillReportItem = { ...d, frame, kind: kinds.get(d.fieldId) };
       if ((d.status === 'filled' || d.status === 'suggested') && d.value !== undefined) {
         const applied = await filler.setValue(h, d.value);
+        // The site's suggestion may be another place of the same name: ask for a look.
+        if (applied.picked && applied.picked !== d.value) item = { ...item, status: 'suggested', value: applied.picked, note: 'Picked from the site’s suggestions — check it' };
         if (!applied.ok) item = { ...item, status: 'needs_you', source: 'none', note: applied.error ?? 'Could not fill this field' };
       }
       filler.highlight(h, item.status, tooltipFor(item));
@@ -83,6 +90,12 @@ async function fill(): Promise<FrameFillResult> {
   const scanned = scan(document, pickAdapter(url));
   handles = scanned.handles;
   const { fields } = scanned;
+  tracker.suppress = true;
+  try {
+    await loadComboOptions(scanned);
+  } finally {
+    tracker.suppress = false;
+  }
   if (!fields.length) return { ok: true, url, items: [], page: pageReport() };
   const frame = window === window.top ? 'top' : location.host;
   const kinds = new Map(fields.map((f) => [f.fieldId, f.kind]));
@@ -147,7 +160,7 @@ async function applyChanged(
   const current = new Map(items.map((i) => [i.fieldId, i]));
   const changed = next.filter((d) => {
     const b = current.get(d.fieldId);
-    if (b && (b.status !== d.status || b.value !== d.value || b.note !== d.note)) {
+    if (b && lastDecision.get(d.fieldId) !== signature(d)) {
       const h = handles.get(d.fieldId);
       return !(skipTyped && h && b.value === undefined && currentValueOf(h).trim() !== '');
     }

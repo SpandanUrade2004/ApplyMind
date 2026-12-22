@@ -90,6 +90,8 @@ export function knownOpenQuestions(fields: ScannedField[], decisions: FillDecisi
   });
 }
 
+const AI_MAX_OPTIONS = 60;
+
 /** Which fields go to the AI requests. Returns undefined when nothing needs them. */
 export function planAiStep(
   fields: ScannedField[],
@@ -119,7 +121,8 @@ export function planAiStep(
       label: f.label,
       ...(f.helperText ? { helperText: f.helperText } : {}),
       kind: f.kind,
-      ...(f.options?.length ? { options: f.options } : {}),
+      // Long lists (countries, universities) say nothing the label does not, and slow the request down.
+      ...(f.options?.length && f.options.length <= AI_MAX_OPTIONS ? { options: f.options } : {}),
     });
     // Unrecognised free-text questions may be open questions: draft them too; the classification decides
     // whether the draft is used.

@@ -1,5 +1,6 @@
 // Value setting, event dispatch, highlights and Revert all (section 8.4). Runs in the content script.
 // Never submits anything: no form.submit(), no clicks on buttons other than the field widgets themselves.
+import { clearCombo, pickCombo, pickTypeahead } from './combo';
 import type { FillStatus } from './matcher';
 import { currentValueOf, type FieldHandle } from './scanner';
 
@@ -132,6 +133,16 @@ export class Filler {
   /** Captures how to put the field back exactly as it was, before any change. */
   private snapshot(h: FieldHandle): Restore {
     const el = h.el;
+    if (h.combo) {
+      const input = el as HTMLInputElement;
+      const was = currentValueOf(h);
+      return async () => {
+        if (currentValueOf(h) === was) return;
+        if (was && h.combo === 'menu') await pickCombo(input, was);
+        else if (was) await pickTypeahead(input, was, h.suggestions);
+        else await clearCombo(input);
+      };
+    }
     if (h.kind === 'radio' && !h.aria) {
       const states = (h.choices ?? []).map((c) => [c.el as HTMLInputElement, (c.el as HTMLInputElement).checked] as const);
       return () => {
@@ -196,12 +207,22 @@ export class Filler {
     };
   }
 
-  /** Puts `value` (already formatted for this control) into the field. */
-  async setValue(h: FieldHandle, value: string): Promise<{ ok: boolean; error?: string }> {
+  /** Puts `value` (already formatted for this control) into the field. `picked`: the suggestion a search box offered for it. */
+  async setValue(h: FieldHandle, value: string): Promise<{ ok: boolean; error?: string; picked?: string }> {
     if (h.kind === 'file') return { ok: false, error: 'File inputs are never filled' };
     this.remember(h, this.snapshot(h));
     const el = h.el;
     try {
+      if (h.combo) {
+        const input = el as HTMLInputElement;
+        if (!value) {
+          await clearCombo(input);
+          return { ok: true };
+        }
+        if (h.combo === 'menu') return (await pickCombo(input, value)) ? { ok: true } : { ok: false, error: `Option "${value}" could not be picked — pick this yourself` };
+        const picked = await pickTypeahead(input, value, h.suggestions);
+        return picked ? { ok: true, picked } : { ok: false, error: `"${value}" was not in the site’s suggestions — search and pick this yourself` };
+      }
       switch (h.kind) {
         case 'radio': {
           const choice = h.choices?.find((c) => c.text === value);

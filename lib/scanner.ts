@@ -1,6 +1,7 @@
 // DOM field discovery + label extraction (section 8.1). Runs in the content script, in every frame.
 // Pure DOM code: no extension APIs, so it is unit-tested with jsdom.
 import type { FieldKind, ScannedField } from './types';
+import { comboBox, comboValue, isComboInput, readComboOptions } from './combo';
 import { cleanText, stripRequiredMarker, tidy, type SiteAdapter } from './sites/types';
 
 export interface Choice {
@@ -22,6 +23,10 @@ export interface FieldHandle {
   aria: boolean;
   /** Multi-select checkbox group. */
   multi?: boolean;
+  /** Text box that opens a list: 'menu' has fixed options, 'typeahead' suggests as you type (lib/combo.ts). */
+  combo?: 'menu' | 'typeahead';
+  /** Selector for a typeahead's suggestions, where the site does not mark them up as a listbox. */
+  suggestions?: string;
 }
 
 export interface ScanResult {
@@ -130,7 +135,8 @@ function assignId(el: Element, frame: string): string {
 // ---------- labels ----------
 
 function textOfIds(el: Element, attr: 'aria-labelledby' | 'aria-describedby'): string {
-  const ids = el.getAttribute(attr)?.split(/\s+/).filter(Boolean) ?? [];
+  // react-select points at its placeholder ("Select...") and error text, which describe nothing.
+  const ids = el.getAttribute(attr)?.split(/\s+/).filter((id) => id && !(attr === 'aria-describedby' && /-(placeholder|error)$/.test(id))) ?? [];
   const root = el.getRootNode() as Document | ShadowRoot;
   return tidy(
     ids
@@ -272,6 +278,7 @@ function kindOfInput(input: HTMLInputElement): FieldKind {
 
 export function currentValueOf(h: FieldHandle): string {
   const el = h.el;
+  if (h.combo) return comboValue(el as HTMLInputElement);
   if (h.kind === 'radio') {
     const checked = h.choices?.find((c) =>
       h.aria ? c.el.getAttribute('aria-checked') === 'true' : (c.el as HTMLInputElement).checked,
@@ -358,11 +365,31 @@ export function scan(root: Document = document, adapter?: SiteAdapter): ScanResu
       continue;
     }
 
+    // Native checkboxes sharing a name are one question ("Check all that apply")
+    if (el instanceof HTMLInputElement && el.type === 'checkbox' && el.name) {
+      const scope = el.form ?? el.getRootNode();
+      const group = allElements(scope as Element).filter(
+        (c): c is HTMLInputElement => c instanceof HTMLInputElement && c.type === 'checkbox' && c.name === el.name,
+      );
+      const usable = group.filter((c) => !isDisabled(c) && (isVisible(c) || (c.labels?.[0] && isVisible(c.labels[0]))));
+      if (usable.length > 1) {
+        group.forEach((c) => seen.add(c));
+        const meta = describe(usable[0]!, () => groupLabel(el.closest('[role="group"]'), usable[0]!));
+        add(
+          { kind: 'checkbox', el: usable[0]!, container: commonAncestor(usable), aria: false, multi: true, choices: usable.map((c) => ({ text: choiceText(c), el: c, value: c.value })) },
+          { ...meta, required: meta.required || usable.some((c) => c.required) },
+        );
+        continue;
+      }
+    }
+
     // Native inputs, selects, textareas
     if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) {
       seen.add(el);
       if (el instanceof HTMLInputElement && SKIP_INPUT_TYPES.has(el.type)) continue;
       if (isDisabled(el) || (el as HTMLInputElement).readOnly) continue;
+      // react-select keeps a second, unreachable input for the browser's "required" check.
+      if (el.getAttribute('aria-hidden') === 'true' && el.tabIndex === -1) continue;
       const isCheckbox = el instanceof HTMLInputElement && el.type === 'checkbox';
       const widget = el instanceof HTMLSelectElement ? enhancedSelectWidget(el) : undefined;
       const visible =
@@ -386,8 +413,10 @@ export function scan(root: Document = document, adapter?: SiteAdapter): ScanResu
         if (im) extra.inputMode = im;
       }
       if (el instanceof HTMLInputElement && el.pattern) extra.pattern = el.pattern;
+      const suggestions = adapter?.typeahead?.(el);
+      const combo: Partial<FieldHandle> = suggestions ? { combo: 'typeahead', suggestions } : isComboInput(el) ? { combo: 'menu' } : {};
       add(
-        { kind, el, container: widget ?? el, aria: false, ...(choices ? { choices } : {}) },
+        { kind: combo.combo === 'menu' ? 'combobox' : kind, el, container: widget ?? (isComboInput(el) ? comboBox(el) : el), aria: false, ...combo, ...(choices ? { choices } : {}) },
         { ...meta, required: meta.required || el.required || el.getAttribute('aria-required') === 'true' },
         extra,
       );
@@ -471,4 +500,21 @@ export function scan(root: Document = document, adapter?: SiteAdapter): ScanResu
   }
 
   return { fields, handles };
+}
+
+/**
+ * Reads the options of menus that only list them while open, by opening each one briefly. A menu that shows none
+ * needs typing first, so it is treated as a typeahead text box. Called on Fill, never while the user just types.
+ */
+export async function loadComboOptions({ fields, handles }: ScanResult): Promise<void> {
+  for (const f of fields) {
+    const h = handles.get(f.fieldId);
+    if (h?.combo !== 'menu' || f.currentValue) continue;
+    const options = await readComboOptions(h.el as HTMLInputElement);
+    if (options.length) f.options = options;
+    else {
+      h.combo = 'typeahead';
+      h.kind = f.kind = 'text';
+    }
+  }
 }

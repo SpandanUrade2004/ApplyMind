@@ -35,8 +35,9 @@ function fromJsonLd(doc: Document): JobInfo {
 
 export function readJobInfo(doc: Document, adapter?: SiteAdapter): JobInfo {
   const pick = (selector?: string) => (selector ? clean(cleanText(doc.querySelector(selector))) : undefined);
+  const own = adapter?.jobFrom?.(doc);
   const ld = fromJsonLd(doc);
-  const company = pick(adapter?.job?.company) ?? ld.company;
-  const role = pick(adapter?.job?.role) ?? ld.role;
+  const company = pick(adapter?.job?.company) ?? clean(own?.company) ?? ld.company;
+  const role = pick(adapter?.job?.role) ?? clean(own?.role) ?? ld.role;
   return { ...(company ? { company } : {}), ...(role ? { role } : {}) };
 }

@@ -1,0 +1,61 @@
+<!doctype html>
+<!--
+  SYNTHETIC fixture: hand-written to copy the shape of a Lever application form (jobs.lever.co/<company>/<id>/apply).
+  The script imitates its city search: results appear after a pause, only a picked result counts, and leaving the box
+  without one empties it. Not a saved real page.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Acme Labs - AI Engineer Intern</title>
+  </head>
+  <body>
+    <div class="section page-centered posting-header"><h2>AI Engineer Intern</h2></div>
+    <form id="application-form" action="https://example.invalid/submit" method="post">
+      <ul>
+        <li class="application-question resume"><label><div class="application-label">Resume/CV <span class="required">✱</span></div><div class="application-field"><a href="#"><span>ATTACH RESUME/CV</span><input id="resume-upload-input" name="resume" type="file" /></a><span>Couldn't auto-read resume.</span><span>Analyzing resume...</span></div></label></li>
+        <li class="application-question"><label><div class="application-label">Full name<span class="required">✱</span></div><div class="application-field"><input type="text" name="name" required /></div></label></li>
+        <li class="application-question"><label><div class="application-label">Email<span class="required">✱</span></div><div class="application-field"><input type="email" name="email" required /></div></label></li>
+        <li class="application-question"><label><div class="application-label">Phone </div><div class="application-field"><input type="text" name="phone" /></div></label></li>
+        <li class="application-question"><label><div class="application-label">Current location <span class="required">✱</span></div><div class="application-field"><input class="location-input" id="location-input" type="text" name="location" required /><input id="selected-location" type="hidden" name="selectedLocation" /><div class="dropdown-container" style="display: none"><div class="dropdown-results"></div><div class="dropdown-no-results">No location found. Try entering a different location</div></div></div></label></li>
+        <li class="application-question"><label><div class="application-label">LinkedIn URL</div><div class="application-field"><input type="text" name="urls[LinkedIn]" /></div></label></li>
+        <li class="application-question custom-question"><div><div class="application-label full-width multiple-select"><div class="text">Which languages do you speak? (Check all that apply)<span class="required">✱</span></div></div><div class="application-field"><ul>
+          <li><label><input type="checkbox" name="cards[a][field0]" value="English (ENG)" /><span>English (ENG)</span></label></li>
+          <li><label><input type="checkbox" name="cards[a][field0]" value="French (FRA)" /><span>French (FRA)</span></label></li>
+          <li><label><input type="checkbox" name="cards[a][field0]" value="Hindi (HIN)" /><span>Hindi (HIN)</span></label></li>
+        </ul></div></div></li>
+        <li class="application-question custom-question"><div><div class="application-label full-width multiple-choice"><div class="text">Are you legally authorized to work in the country for which you are applying?<span class="required">✱</span></div></div><div class="application-field"><ul>
+          <li><label><input type="radio" name="cards[a][field1]" value="Yes" required /><span>Yes</span></label></li>
+          <li><label><input type="radio" name="cards[a][field1]" value="No" required /><span>No</span></label></li>
+        </ul></div></div></li>
+        <li class="application-question custom-question"><div><div class="application-label full-width textarea"><div class="text">Why do you want to work at Acme Labs?</div></div><div class="application-field"><textarea name="cards[a][field2]"></textarea></div></div></li>
+      </ul>
+      <label><input type="checkbox" name="consent[marketing]" value="1" />Acme Technologies has my consent to contact me about future job opportunities.</label>
+      <button type="submit">Submit application</button>
+    </form>
+    <script>
+      const box = document.querySelector('.dropdown-container');
+      const results = document.querySelector('.dropdown-results');
+      const loc = document.querySelector('#location-input');
+      const picked = document.querySelector('#selected-location');
+      const cities = ['Pune, Maharashtra, India', 'Mumbai, Maharashtra, India'];
+      loc.addEventListener('input', () => (box.style.display = 'block'));
+      loc.addEventListener('keydown', () => setTimeout(() => {
+        results.innerHTML = loc.value ? cities.filter((c) => c.toLowerCase().startsWith(loc.value.toLowerCase())).map((c, i) => `<div class="dropdown-location" id="location-${i}">${c}</div>`).join('') : '';
+      }, 150));
+      loc.addEventListener('blur', () => {
+        if (box.style.display === 'none') return;
+        box.style.display = 'none';
+        results.innerHTML = '';
+        loc.value = '';
+        picked.value = '';
+      });
+      results.addEventListener('mousedown', (e) => {
+        box.style.display = 'none';
+        loc.value = e.target.textContent;
+        picked.value = JSON.stringify({ name: e.target.textContent });
+        results.innerHTML = '';
+      });
+    </script>
+  </body>
+</html>

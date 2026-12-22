@@ -36,7 +36,9 @@ export const TARGET_SITE_MATCHES = [
   'https://*.foundit.in/*',
   'https://boards.greenhouse.io/*',
   'https://job-boards.greenhouse.io/*',
+  'https://job-boards.eu.greenhouse.io/*',
   'https://jobs.lever.co/*',
+  'https://jobs.eu.lever.co/*',
   'https://*.myworkdayjobs.com/*',
 ] as const;
 

@@ -33,11 +33,11 @@ export const SAME_APPLICATION_MS = 24 * 60 * 60_000;
 export const MVP_APPLICATIONS = 10;
 export const MVP_MEDIAN_SEC = 600;
 
-/** Identifies a form across its pages: Google Forms moves from /viewform to /formResponse between sections. */
+/** Identifies a form across its pages: Google Forms' /viewform and /formResponse, Lever's job page and its /apply form. */
 export function formKey(href: string): string {
   try {
     const u = new URL(href);
-    const path = u.pathname.replace(/\/(viewform|formResponse)$/i, '').replace(/\/+$/, '');
+    const path = u.pathname.replace(/\/(viewform|formResponse|apply|thanks)$/i, '').replace(/\/+$/, '');
     // Some boards identify the job only in the query (e.g. Greenhouse embeds); other parameters are tracking noise.
     const ids = ['gh_jid', 'token', 'jobId', 'job_id', 'jk'].flatMap((k) => (u.searchParams.has(k) ? [`${k}=${u.searchParams.get(k)}`] : []));
     return `${u.hostname}${path}${ids.length ? `?${ids.join('&')}` : ''}`;

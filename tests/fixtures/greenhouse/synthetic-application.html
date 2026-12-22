@@ -1,0 +1,89 @@
+<!doctype html>
+<!--
+  SYNTHETIC fixture: hand-written to copy the shape of a Greenhouse job board form (job-boards.greenhouse.io).
+  The script imitates its react-select dropdowns: options exist only while a menu is open, a menu opens on a
+  mouse press once the box has focus, Escape or leaving closes it, Backspace clears it. Not a saved real page.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Job Application for Associate Product Manager at Acme</title>
+  </head>
+  <body>
+    <div class="job__header"><div class="job__title"><h1>Associate Product Manager</h1><div class="job__location">Pune, India</div></div></div>
+    <div class="job__description body">
+      <p>Acme builds tools for small shops. As an Associate Product Manager you will talk to users, write PRDs and work with engineers on what to build next.</p>
+      <h3>Responsibilities</h3><p>Own small features from idea to launch. Define KPIs and read dashboards to see what works.</p>
+      <h3>Requirements</h3><p>SQL, clear writing, and curiosity about how people use software. Figma is a plus.</p>
+    </div>
+    <form id="application-form" action="https://example.invalid/submit" method="post">
+      <div class="input-wrapper"><label for="first_name">First Name<span aria-hidden="true">*</span></label><input id="first_name" type="text" aria-required="true" maxlength="255" /></div>
+      <div class="input-wrapper"><label for="last_name">Last Name<span aria-hidden="true">*</span></label><input id="last_name" type="text" aria-required="true" /></div>
+      <div class="input-wrapper"><label for="email">Email<span aria-hidden="true">*</span></label><input id="email" type="text" aria-required="true" /></div>
+      <div class="input-wrapper"><label for="phone">Phone</label><input id="phone" type="tel" /></div>
+      <div class="select" data-id="candidate-location" data-label="Location (City)" data-search="Pune, Maharashtra, India|Punta Cana, Dominican Republic|Mumbai, Maharashtra, India"></div>
+      <div role="group" aria-labelledby="upload-label-resume" class="file-upload">
+        <div id="upload-label-resume" class="label upload-label">Resume/CV<span class="required">*</span></div>
+        <button type="button">Attach</button><label class="visually-hidden" for="resume">Attach</label><input id="resume" type="file" />
+      </div>
+      <div role="group" aria-labelledby="upload-label-cover_letter" class="file-upload">
+        <div id="upload-label-cover_letter" class="label upload-label">Cover Letter</div>
+        <button type="button">Attach</button><label class="visually-hidden" for="cover_letter">Attach</label><input id="cover_letter" type="file" />
+      </div>
+      <div class="select" data-id="q_relocate" data-label="Are you willing to relocate?" data-options="Yes|No"></div>
+      <div class="select" data-id="q_notice" data-label="What is your notice period?" data-options="Immediate|30 days|60 days"></div>
+      <div class="select" data-id="q_visa" data-label="Will you require sponsorship for a visa to remain in your current location?" data-options="Yes|No"></div>
+      <button type="submit">Submit application</button>
+    </form>
+    <script>
+      document.querySelectorAll('.select').forEach((root) => {
+        const { id, label, options, search } = root.dataset;
+        root.innerHTML =
+          `<label id="${id}-label" for="${id}">${label}<span aria-hidden="true">*</span></label>` +
+          `<div class="select-shell"><div class="select__control"><div class="select__value-container"><div class="select__placeholder" id="react-select-${id}-placeholder">Select...</div>` +
+          `<div class="select__input-container"><input class="select__input" id="${id}" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-haspopup="true" aria-labelledby="${id}-label" aria-describedby="react-select-${id}-placeholder ${id}-error" /></div></div></div>` +
+          `<input required tabindex="-1" aria-hidden="true" value="" style="opacity: 0; position: absolute" /></div>`;
+        const shell = root.querySelector('.select-shell');
+        const control = root.querySelector('.select__control');
+        const input = root.querySelector('.select__input');
+        let focused = false;
+        const close = () => {
+          shell.querySelector('.select__menu')?.remove();
+          input.removeAttribute('aria-controls');
+          input.setAttribute('aria-expanded', 'false');
+        };
+        const choose = (text) => {
+          control.querySelector('.select__single-value')?.remove();
+          if (text) control.insertAdjacentHTML('afterbegin', `<div class="select__single-value">${text}</div>`);
+          input.value = '';
+          close();
+        };
+        const open = (list) => {
+          close();
+          const menu = document.createElement('div');
+          menu.className = 'select__menu';
+          menu.innerHTML = `<div id="react-select-${id}-listbox" role="listbox">${list.map((o) => `<div class="select__option" role="option" aria-disabled="false">${o}</div>`).join('')}</div>`;
+          menu.querySelectorAll('[role=option]').forEach((o) => o.addEventListener('click', () => choose(o.textContent)));
+          shell.append(menu);
+          input.setAttribute('aria-controls', `react-select-${id}-listbox`);
+          input.setAttribute('aria-expanded', 'true');
+        };
+        input.addEventListener('focusin', () => (focused = true));
+        input.addEventListener('focusout', () => { focused = false; input.value = ''; close(); });
+        control.addEventListener('mousedown', () => {
+          if (!focused) input.focus();
+          else if (input.getAttribute('aria-expanded') === 'true') close();
+          else open(search ? [] : options.split('|'));
+        });
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') close();
+          if (e.key === 'Backspace' && !input.value) choose('');
+        });
+        if (search) input.addEventListener('input', () => {
+          const q = input.value.toLowerCase();
+          if (q) setTimeout(() => open(search.split('|').filter((o) => o.toLowerCase().includes(q.slice(0, 3)))), 120);
+        });
+      });
+    </script>
+  </body>
+</html>

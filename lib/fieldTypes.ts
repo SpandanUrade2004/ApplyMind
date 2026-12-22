@@ -264,7 +264,7 @@ const SPECS: FieldTypeSpec[] = [
     labelPatterns: [
       /\bcurrent\s*(location|city)\b/i,
       /\bwhere\s*(are\s*you|do\s*you)\s*(currently\s*)?(based|live|located|reside)/i,
-      /^\s*(your\s*)?location\s*$/i,
+      /^\s*(your\s*)?location\s*(\(\s*city\s*\)\s*)?$/i,
     ],
     fromProfile: (p) => v(p.identity.city),
   }),
@@ -517,6 +517,7 @@ const SPECS: FieldTypeSpec[] = [
     answerType: 'fixed',
     labelPatterns: [
       /\bi\s*(hereby\s*)?(agree|consent|confirm|declare|certify|acknowledge|understand|authori[sz]e)\b/i,
+      /\b(my|your)\s+consent\b/i,
       /\bterms\s*(and|&)\s*conditions\b/i,
       /\bprivacy\s*policy\b/i,
       /\brecord\b.*\be-?mail\b.*\bresponse\b/i, // Google Forms "Record … as the email to be included with my response"
@@ -526,7 +527,7 @@ const SPECS: FieldTypeSpec[] = [
   spec({
     type: 'how_heard',
     answerType: 'fixed',
-    labelPatterns: [/\bhow\s*did\s*you\s*(hear|find|come\s*to\s*know|learn)\b/i, /\bwhere\s*did\s*you\s*(hear|find)\b/i, /\breferral\s*source\b/i, /^\s*source\s*$/i],
+    labelPatterns: [/\bhow\s*did\s*you\s*(hear|find|come\s*to\s*know|learn)\b/i, /\bhow\s*you\s*(heard|found)\b/i, /\bwhere\s*did\s*you\s*(hear|find)\b/i, /\breferral\s*source\b/i, /^\s*source\s*$/i],
     fromProfile: none, // learned from the answer bank
   }),
   spec({
@@ -662,7 +663,7 @@ export const CLASSIFY_ORDER: FieldType[] = [
 /** Text used for rule matching: label + helper, with required markers removed. */
 export function ruleText(field: FieldContext): string {
   return `${field.label} ${field.helperText ?? ''}`
-    .replace(/\*/g, ' ')
+    .replace(/[*✱]/g, ' ')
     .replace(/\(\s*(required|mandatory|optional)\s*\)/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -678,6 +679,13 @@ export function normalizeLabel(label: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+/**
+ * Work-permit and legal questions often name a profile field in passing ("…a visa to remain in your current location?",
+ * "…agreements with your current employer?"). Only the user can answer them, so no profile rule applies.
+ */
+const LEGAL_QUESTION =
+  /\b(sponsor(ship|ed|ing)?|visas?|work\s*(permit|authori[sz]ation)|(legally\s*)?(authori[sz]ed|eligible|entitled)\s*to\s*work|right\s*to\s*work|non-?\s?compete|(employment|post-?\s?employment)\s*(agreements?|restrictions?))\b/i;
 
 function matchesSpec(s: FieldTypeSpec, text: string, field: FieldContext): boolean {
   if (s.kinds && field.kind && !s.kinds.includes(field.kind)) return false;
@@ -701,6 +709,7 @@ export function classifyField(field: FieldContext): FieldType | undefined {
   for (const text of new Set(passes)) {
     if (!text) continue;
     for (const type of CLASSIFY_ORDER) {
+      if (type !== 'consent_checkbox' && LEGAL_QUESTION.test(text)) break;
       if (matchesSpec(FIELD_TYPE_SPECS[type], text, field)) return type;
     }
   }

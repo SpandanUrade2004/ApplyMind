@@ -11,6 +11,8 @@ export const EXTENSION_PATH = path.resolve('.output/chrome-mv3');
 export const SITE_URLS: Record<string, string> = {
   googleForms: 'https://docs.google.com/forms/d/e/applymind-test/viewform',
   internshala: 'https://internshala.com/application/form/applymind-test',
+  greenhouse: 'https://job-boards.greenhouse.io/acme/jobs/1234567',
+  lever: 'https://jobs.lever.co/acme/00000000-0000-4000-8000-000000000000/apply',
 };
 
 export function fixturePages(site: string): Array<{ name: string; file: string }> {

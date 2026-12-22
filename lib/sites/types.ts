@@ -14,6 +14,10 @@ export interface SiteAdapter {
   checkboxGroupKey?: (el: Element) => Element | undefined;
   /** Selectors for the company and role this form is for (application log). */
   job?: { company?: string; role?: string };
+  /** For sites where the names need more than a selector (e.g. only in the page title). */
+  jobFrom?: (doc: Document) => { company?: string; role?: string };
+  /** Selector for the suggestions of a search box that only accepts a pick from its list. */
+  typeahead?: (el: Element) => string | undefined;
   /** Selector for the main JD text on job pages (used from week 7). */
   jdSelector?: string;
 }
@@ -34,6 +38,6 @@ export function tidy(text: string): string {
 
 /** Strips trailing required markers ("*", "(required)") from label text. */
 export function stripRequiredMarker(label: string): { text: string; required: boolean } {
-  const required = /\*\s*$|\(\s*required\s*\)\s*$/i.test(label);
-  return { text: label.replace(/(\s*\*|\s*\(\s*required\s*\))+\s*$/i, '').trim(), required };
+  const required = /[*✱]\s*$|\(\s*required\s*\)\s*$/i.test(label);
+  return { text: label.replace(/(\s*[*✱]|\s*\(\s*required\s*\))+\s*$/i, '').trim(), required };
 }

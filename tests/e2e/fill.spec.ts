@@ -58,6 +58,29 @@ const syntheticChecks: Record<string, (page: Page) => Promise<void>> = {
     await expect(page.locator('textarea[aria-labelledby="h-why"]')).toHaveValue('');
     await expect(page.locator('textarea[aria-labelledby="h-why"]')).toHaveAttribute('data-applymind-status', 'needs_you');
   },
+  greenhouse: async (page) => {
+    await expect(page.locator('#first_name')).toHaveValue('Asha');
+    await expect(page.locator('#phone')).toHaveValue('9000000000');
+    const chosen = (id: string) => page.locator(`.select__control:has(#${id}) .select__single-value`);
+    await expect(chosen('candidate-location')).toHaveText('Pune, Maharashtra, India');
+    await expect(chosen('q_relocate')).toHaveText('Yes');
+    await expect(chosen('q_notice')).toHaveText('Immediate');
+    // A visa question that mentions "current location" is the user's to answer; menus are closed again.
+    await expect(chosen('q_visa')).toHaveCount(0);
+    await expect(page.locator('.select__control:has(#q_visa)')).toHaveAttribute('data-applymind-status', 'needs_you');
+    await expect(page.locator('[role="listbox"]')).toHaveCount(0);
+    await expect(page.locator('#resume')).toHaveAttribute('title', /Upload your resume/);
+  },
+  lever: async (page) => {
+    await expect(page.locator('[name="name"]')).toHaveValue('Asha Example');
+    await expect(page.locator('#location-input')).toHaveValue('Pune, Maharashtra, India');
+    await expect(page.locator('#selected-location')).not.toHaveValue('');
+    for (const [value, on] of [['English (ENG)', true], ['Hindi (HIN)', true], ['French (FRA)', false]] as const) {
+      await expect(page.locator(`input[value="${value}"]`)).toBeChecked({ checked: on });
+    }
+    await expect(page.locator('[name="cards[a][field1]"]:checked')).toHaveCount(0); // work authorisation
+    await expect(page.locator('[name="consent[marketing]"]')).not.toBeChecked();
+  },
   internshala: async (page) => {
     await expect(page.locator('#avail-yes')).toBeChecked();
     await expect(page.locator('#q-stipend')).toHaveValue('20000');
