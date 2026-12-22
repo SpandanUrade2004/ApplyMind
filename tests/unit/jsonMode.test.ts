@@ -112,3 +112,38 @@ describe('helpers', () => {
     expect(() => extractJson('no json here')).toThrow();
   });
 });
+
+describe('Groq', () => {
+  const groq: Settings = { ...DEFAULT_SETTINGS, provider: 'groq', model: 'openai/gpt-oss-20b', apiKey: 'k' };
+  type Body = { stream?: boolean; response_format?: { type: string }; reasoning_effort?: string };
+
+  it('streams drafts without the schema mode Groq cannot stream, with little thinking', async () => {
+    const bodies: Body[] = [];
+    const text = JSON.stringify({ company: null, role: null, drafts: [{ fieldId: 'q1', text: 'I built a churn model.', usedFacts: [], confidence: 0.7 }] });
+    const chunk = (delta: object, finish: string | null = null) => `data: ${JSON.stringify({ id: 'x', created: 1, model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+    const fetchMock = (async (_url: unknown, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Body);
+      return new Response(chunk({ role: 'assistant', content: text }) + chunk({}, 'stop') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    }) as typeof fetch;
+    const res = await draftQuestion({ questions: [{ fieldId: 'a', label: 'Why us?' }], facts: ['Built a churn model'] }, { settings: groq, identity }, { fetch: fetchMock });
+    expect(res.ok).toBe(true);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ stream: true, reasoning_effort: 'low' });
+    expect(bodies[0]!.response_format).toBeUndefined();
+  });
+
+  it('a model without schema support is asked again in plain-text JSON', async () => {
+    const formats: unknown[] = [];
+    const fetchMock = (async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Body;
+      formats.push(body.response_format?.type);
+      if (body.response_format) {
+        return Response.json({ error: { message: 'This model does not support response format `json_schema`.', type: 'invalid_request_error' } }, { status: 400 });
+      }
+      return Response.json({ id: 'x', created: 1, model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: JSON.stringify(good) }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
+    }) as typeof fetch;
+    const res = await runTask(classifyFieldsPrompt, input, { settings: { ...groq, model: 'llama-3.1-8b-instant' }, identity, deps: { fetch: fetchMock } });
+    expect(res.ok).toBe(true);
+    expect(formats).toEqual(['json_schema', undefined]);
+  });
+});

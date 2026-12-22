@@ -77,6 +77,8 @@ export function customBaseUrl(s: Pick<Settings, 'customBaseUrl'>): string {
  * default thinking makes Gemini miss the 30 s timeout. Only set for model families known to accept the value.
  */
 export function speedOptions(s: Pick<Settings, 'provider' | 'model'>): ProviderOptions | undefined {
+  // gpt-oss on Groq: thinking also uses up the small per-minute token limit. 'low' is the least it accepts.
+  if (s.provider === 'groq' && /gpt-oss/i.test(s.model)) return { groq: { reasoningEffort: 'low' } };
   if (s.provider !== 'gemini') return undefined;
   const m = s.model.toLowerCase().replace(/^models\//, '');
   if (/^gemini-2\.5-flash/.test(m)) return { google: { thinkingConfig: { thinkingBudget: 0 } } };
@@ -109,7 +111,7 @@ export function temperatureFor(s: Pick<Settings, 'provider' | 'model'>): number 
 
 /** A 400 caused by the speed options themselves (model rejects the thinking setting): retry without them. */
 export function isThinkingRejection(err: unknown): boolean {
-  return APICallError.isInstance(err) && err.statusCode === 400 && /thinking/i.test(`${err.message} ${err.responseBody ?? ''}`);
+  return APICallError.isInstance(err) && err.statusCode === 400 && /thinking|reasoning/i.test(`${err.message} ${err.responseBody ?? ''}`);
 }
 
 /** Main model first, then the fallback ids (comma-separated in Settings), without repeats. */

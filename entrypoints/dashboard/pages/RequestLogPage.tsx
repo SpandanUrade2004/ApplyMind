@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Badge } from '@/components/ui/card';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { db } from '@/lib/db';
-import { HEALTH_WINDOW_MS, providerHealth } from '@/lib/health';
+import { FAILURE_LABELS, HEALTH_WINDOW_MS, providerHealth } from '@/lib/health';
 
 const secs = (ms?: number) => (ms === undefined ? '—' : `${(ms / 1000).toFixed(1)} s`);
 
@@ -17,7 +17,8 @@ function ProviderHealth() {
         <CardTitle>Provider health</CardTitle>
         <CardDescription>
           Last 7 days, per model. Requests stopped because another model answered first are not counted. Time to first
-          chunk is measured on drafts, which stream.
+          chunk is measured on drafts, which stream. A failed try is often retried or answered by a fallback model, so not
+          every failure reaches a form.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -36,6 +37,9 @@ function ProviderHealth() {
               <tr key={`${r.provider}/${r.model}`} className="border-t">
                 <td className="py-1.5">
                   {r.provider} · {r.model}
+                  {r.failures.length ? (
+                    <div className="text-xs text-muted-foreground">Failed: {r.failures.map((f) => `${f.count} ${FAILURE_LABELS[f.reason]}`).join(', ')}</div>
+                  ) : null}
                 </td>
                 <td>{r.requests}</td>
                 <td className={r.successRate < 0.8 ? 'text-red-700' : undefined}>{Math.round(r.successRate * 100)}%</td>

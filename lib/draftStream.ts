@@ -5,7 +5,7 @@
 // - circuit breaker: models that keep failing are skipped for a while.
 // Redaction, assertNoPII, the deterministic validator and the request log work exactly as in runTask.
 import { streamObject, streamText, type JSONValue, type LanguageModel } from 'ai';
-import { failedGeneration, isJsonRejection, parseWithSchema, TEXT_MODE_NOTE } from './jsonMode';
+import { failedGeneration, isJsonRejection, parseWithSchema, streamsPlainJson, TEXT_MODE_NOTE } from './jsonMode';
 import { breakerKey, type CircuitBreaker } from './breaker';
 import { PROVIDER_LABELS } from './constants';
 import {
@@ -90,7 +90,7 @@ export async function draftQuestion(
     const runs = new Map<number, { cancel: () => void }>();
     const counted = new Set<string>();
     /** Models whose provider rejected their JSON: asked in plain-text JSON from then on. */
-    const textMode = new Set<string>();
+    const textMode = new Set<string>(streamsPlainJson(settings.provider) ? modelChain(settings) : []);
 
     const finish = (r: TaskResult<DraftOpenAnswersOutput>) => {
       if (settled) return;
@@ -217,6 +217,7 @@ export async function draftQuestion(
             let text = '';
             for await (const part of t.fullStream) {
               if (part.type === 'error') throw part.error;
+              if (part.type === 'reasoning-delta') resetIdle(); // thinking is not silence
               if (part.type === 'text-delta') {
                 if (firstChunkMs === undefined) {
                   firstChunkMs = now() - started;

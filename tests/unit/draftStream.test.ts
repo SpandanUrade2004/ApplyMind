@@ -6,7 +6,7 @@ import { applyAiResult, planAiStep, runAiStep } from '@/lib/aiStep';
 import { BREAKER, CircuitBreaker, createLimiter, memoryStore } from '@/lib/breaker';
 import { db } from '@/lib/db';
 import { draftQuestion } from '@/lib/draftStream';
-import { providerHealth } from '@/lib/health';
+import { failureReason, providerHealth } from '@/lib/health';
 import { modelChain } from '@/lib/llm';
 import { matchByRules } from '@/lib/matcher';
 import { parseProfileJson } from '@/lib/profile';
@@ -174,6 +174,17 @@ describe('model chain and provider health', () => {
     expect(modelChain({ model: ' m1 ', fallbackModel: 'm2, m3 ,m1,, ' })).toEqual(['m1', 'm2', 'm3']);
   });
 
+  it('says why requests failed', () => {
+    expect(failureReason({ httpStatus: 429, error: 'x' })).toBe('limit');
+    expect(failureReason({ httpStatus: 503, error: 'x' })).toBe('busy');
+    expect(failureReason({ httpStatus: 400, error: "x\n[body: {\"code\":\"json_validate_failed\",\"failed_generation\":\"\"}]" })).toBe('format');
+    expect(failureReason({ httpStatus: 401, error: 'Your API key was rejected' })).toBe('refused');
+    expect(failureReason({ error: 'Groq did not answer within 15 seconds\n[AbortError]' })).toBe('slow');
+    expect(failureReason({ error: 'Invalid JSON in the answer: no' })).toBe('format');
+    expect(failureReason({ error: 'missing fieldIds: f2' })).toBe('checks');
+    expect(failureReason({ error: 'request failed\n[TypeError]' })).toBe('other');
+  });
+
   it('per model: success rate and median time to first chunk, last 7 days, cancelled hedges left out', () => {
     const now = 10 * 24 * 3600_000;
     const e = (model: string, ok: boolean, extra: Partial<RequestLogEntry> = {}): RequestLogEntry => ({
@@ -187,6 +198,6 @@ describe('model chain and provider health', () => {
       ],
       now,
     );
-    expect(rows).toEqual([{ provider: 'custom', model: 'a', requests: 4, ok: 2, successRate: 0.5, medianFirstChunkMs: 800, medianDurationMs: 2000 }]);
+    expect(rows).toEqual([{ provider: 'custom', model: 'a', requests: 4, ok: 2, successRate: 0.5, failures: [{ reason: 'other', count: 2 }], medianFirstChunkMs: 800, medianDurationMs: 2000 }]);
   });
 });

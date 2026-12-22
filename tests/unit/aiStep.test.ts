@@ -211,6 +211,8 @@ describe('speedOptions', () => {
     expect(speedOptions({ provider: 'gemini', model: 'gemini-3.1-pro-preview' })).toEqual({ google: { thinkingConfig: { thinkingLevel: 'low' } } });
     expect(speedOptions({ provider: 'gemini', model: 'gemma-3-27b-it' })).toBeUndefined();
     expect(speedOptions({ provider: 'openai', model: 'gpt-5-mini' })).toBeUndefined();
+    expect(speedOptions({ provider: 'groq', model: 'openai/gpt-oss-20b' })).toEqual({ groq: { reasoningEffort: 'low' } });
+    expect(speedOptions({ provider: 'groq', model: 'llama-3.1-8b-instant' })).toBeUndefined();
   });
 
   it("falls back from 'minimal' to 'low' when only 'minimal' is rejected", async () => {

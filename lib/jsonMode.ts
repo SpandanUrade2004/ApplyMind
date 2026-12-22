@@ -7,7 +7,8 @@ import type { z } from 'zod';
 
 export function isJsonRejection(err: unknown): boolean {
   if (!APICallError.isInstance(err) || err.statusCode !== 400) return false;
-  return /failed_generation|failed to validate json|json_validate_failed|tool_use_failed/i.test(`${err.message} ${err.responseBody ?? ''}`);
+  // Also models or servers that do not take a schema at all ("does not support response format `json_schema`").
+  return /failed_generation|failed to validate json|json_validate_failed|tool_use_failed|response[_ ]format|json_schema/i.test(`${err.message} ${err.responseBody ?? ''}`);
 }
 
 /** The first JSON object in a model's text, ignoring ```json fences and words around it. */
@@ -47,6 +48,9 @@ export function parseWithSchema<O>(text: string, schema: z.ZodType<O>): O {
   if (!r.success) throw new Error(`The JSON answer did not match the format: ${r.error.issues.slice(0, 3).map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`);
   return r.data;
 }
+
+/** Groq does not support its schema mode together with streaming, so drafts there are plain-text JSON from the start. */
+export const streamsPlainJson = (provider: string) => provider === 'groq';
 
 /** Added to the prompt in plain-text mode, where the provider no longer enforces the format. */
 export const TEXT_MODE_NOTE = '\n\nReply with the JSON object only: no code fences, no text before or after it.';
