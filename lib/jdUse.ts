@@ -36,6 +36,8 @@ export function withJd(app: Application, pageJd: string | undefined, pin: Pinned
   const p = pinApplies(pin, pageJd, app.url, now);
   const jdText = app.jdText ?? pageJd ?? p?.text;
   const next: Application = { ...app, ...(jdText ? { jdText } : {}) };
+  // The resume made for this JD (section 11.10).
+  if (p?.resumeVersionId && next.resumeVersionId === undefined) next.resumeVersionId = p.resumeVersionId;
   if (p?.extracted && profile) {
     if (next.track === undefined && p.track) next.track = p.track;
     if (next.matchScore === undefined) next.matchScore = scoreFor(p.extracted, profile, next.track).score;

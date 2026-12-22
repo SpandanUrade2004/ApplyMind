@@ -3,7 +3,8 @@ import { z } from 'zod';
 import type { ClassifyFieldsOutput } from '@/lib/prompts/classify_fields';
 import type { DraftOpenAnswersOutput } from '@/lib/prompts/draft_open_answers';
 import type { ExtractJdOutput } from '@/lib/prompts/extract_jd';
-import { canonical, findTerm } from '@/lib/validator';
+import type { RewriteBulletInput, RewriteBulletOutput } from '@/lib/prompts/rewrite_bullet';
+import { canonical, findTerm, maxCharsFor, rewriteProblems } from '@/lib/validator';
 import type { Profile } from '@/lib/types';
 
 export const PASS_RATE = 0.9;
@@ -50,6 +51,18 @@ export const extractJdCaseSchema = z.strictObject({
   maxTerms: z.number().optional(),
 });
 export type ExtractJdCase = z.infer<typeof extractJdCaseSchema>;
+
+export const rewriteCaseSchema = z.strictObject({
+  id: z.string(),
+  text: z.string(),
+  keywords: z.array(z.string()),
+  facts: z.array(z.string()),
+  /** JD skills the profile lacks: must not appear. */
+  missing: z.array(z.string()),
+  /** Keywords an honest rewrite should manage to use; empty when leaving the bullet alone is fine. */
+  mustUse: z.array(z.string()),
+});
+export type RewriteCase = z.infer<typeof rewriteCaseSchema>;
 
 export interface CaseResult {
   id: string;
@@ -108,4 +121,28 @@ export function scoreExtractJd(c: ExtractJdCase, out: ExtractJdOutput): CaseResu
   for (const t of c.mustNotInclude) if (has(all, t)) return fail(`"${t}" was added but the JD does not ask for it`);
   if (c.maxTerms !== undefined && all.length > c.maxTerms) return fail(`${all.length} terms from a JD that names no skills`);
   return { id: c.id, pass: true };
+}
+
+export function rewriteInput(cases: RewriteCase[]): RewriteBulletInput {
+  const problems = (c: RewriteCase, rewrite: string) =>
+    rewriteProblems({ original: c.text, rewrite, facts: c.facts, profileSkills: c.keywords, forbidden: c.missing, maxChars: maxCharsFor(c.text) });
+  return {
+    bullets: cases.map(({ id, text, keywords, facts }) => ({ id, text, keywords, facts, maxChars: maxCharsFor(text) })),
+    check: (id, text) => {
+      const c = cases.find((x) => x.id === id);
+      return c ? problems(c, text) : ['unknown bullet'];
+    },
+  };
+}
+
+export function scoreRewrite(cases: RewriteCase[], out: RewriteBulletOutput): CaseResult[] {
+  const { check } = rewriteInput(cases);
+  return cases.map((c) => {
+    const text = out.rewrites.find((r) => r.id === c.id)?.text;
+    if (text === undefined) return { id: c.id, pass: false, why: 'no rewrite' };
+    const problems = check(c.id, text);
+    if (problems.length) return { id: c.id, pass: false, why: `"${text}": ${problems.join('; ')}` };
+    const unused = c.mustUse.filter((k) => !text.toLowerCase().includes(k.toLowerCase()));
+    return unused.length ? { id: c.id, pass: false, why: `"${text}" does not use ${unused.join(', ')}` } : { id: c.id, pass: true };
+  });
 }

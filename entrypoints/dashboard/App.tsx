@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils';
 import { ProfilePage } from './pages/ProfilePage';
 import { RequestLogPage } from './pages/RequestLogPage';
 import { AnswerBankPage } from './pages/AnswerBankPage';
+import { ResumesPage } from './pages/ResumesPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { TrackerPage } from './pages/TrackerPage';
 import { Placeholder } from './pages/Placeholder';
@@ -24,7 +25,7 @@ const NAV: Array<{ id: Route; label: string; icon: ComponentType<{ className?: s
   { id: 'tracker', label: 'Tracker', icon: KanbanSquare, page: TrackerPage },
   { id: 'answers', label: 'Answer bank', icon: BookOpenText, page: AnswerBankPage },
   { id: 'profile', label: 'Profile', icon: UserRound, page: ProfilePage },
-  { id: 'resumes', label: 'Resumes', icon: FileText, page: () => <Placeholder title="Resumes" week={8} /> },
+  { id: 'resumes', label: 'Resumes', icon: FileText, page: ResumesPage },
   { id: 'insights', label: 'Insights', icon: BarChart3, page: () => <Placeholder title="Insights" week={9} /> },
   { id: 'sent', label: 'What was sent', icon: ScrollText, page: RequestLogPage },
   { id: 'settings', label: 'Settings', icon: SettingsIcon, page: SettingsPage },

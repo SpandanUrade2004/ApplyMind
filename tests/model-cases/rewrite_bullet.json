@@ -1,0 +1,69 @@
+[
+ {
+  "id": "rw-synonym",
+  "text": "Built ML models in Python in order to flag late deliveries for 12 warehouses and alert their managers",
+  "keywords": [
+   "Machine Learning"
+  ],
+  "facts": [
+   "Job title: Data Science Intern"
+  ],
+  "missing": [
+   "Kubernetes",
+   "Spark"
+  ],
+  "mustUse": [
+   "Machine Learning"
+  ]
+ },
+ {
+  "id": "rw-tech",
+  "text": "Made a chat tool that answers questions from 200 PDF manuals for support staff",
+  "keywords": [
+   "LangChain",
+   "RAG"
+  ],
+  "facts": [
+   "Project: Doc Bot",
+   "Tech used: Python, LangChain, FAISS, RAG"
+  ],
+  "missing": [
+   "AWS",
+   "Docker"
+  ],
+  "mustUse": [
+   "LangChain"
+  ]
+ },
+ {
+  "id": "rw-indian-units",
+  "text": "Cut monthly cloud spend by ₹1,50,000 (18%) by moving 3 JS services to one server",
+  "keywords": [
+   "JavaScript"
+  ],
+  "facts": [
+   "Job title: Software Intern"
+  ],
+  "missing": [
+   "Terraform"
+  ],
+  "mustUse": [
+   "JavaScript"
+  ]
+ },
+ {
+  "id": "rw-no-fit",
+  "text": "Answered 40 customer emails a day and wrote the weekly summary",
+  "keywords": [
+   "Generative AI"
+  ],
+  "facts": [
+   "Tech used: GenAI"
+  ],
+  "missing": [
+   "SQL",
+   "Tableau"
+  ],
+  "mustUse": []
+ }
+]

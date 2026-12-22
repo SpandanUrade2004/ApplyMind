@@ -5,6 +5,7 @@ import { Download, Trash2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { buildBackup, mergeSettings, parseBackup, restoreTables, type Counts } from '@/lib/backup';
+import { downloadBlob } from '@/lib/download';
 import { db, TABLE_NAMES } from '@/lib/db';
 import { getSettings, saveSettings } from '@/lib/settings';
 import type { Settings } from '@/lib/types';
@@ -19,12 +20,7 @@ export function BackupCard({ onRestored }: { onRestored: (s: Settings) => void }
   async function exportAll() {
     try {
       const { json, counts } = await buildBackup(db, await getSettings());
-      const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `applymind-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      downloadBlob(new Blob([json], { type: 'application/json' }), `applymind-backup-${new Date().toISOString().slice(0, 10)}.json`);
       setMsg({ kind: 'success', text: `Exported ${describe(counts)}. API keys are not in the file.` });
     } catch (e) {
       setMsg({ kind: 'error', text: `Could not export: ${(e as Error).message}` });

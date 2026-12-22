@@ -1,4 +1,5 @@
-// Deterministic keyword matching (section 11.4–11.5) and, from week 8, the honesty check for rewrites.
+// Deterministic keyword matching (section 11.4–11.5) and the honesty check for rewritten bullets (section 11.7).
+import { CASE_SENSITIVE_SYNONYMS, CASE_SENSITIVE_TERMS, KNOWN_COMPANIES, KNOWN_TERMS } from './knownTerms';
 import type { ExtractJdOutput } from './prompts/extract_jd';
 import type { Profile, Track } from './types';
 
@@ -68,7 +69,7 @@ export interface ProfileTerm {
   key: string;
 }
 
-const forTrack = (tracks: Track[], track?: Track) => !track || tracks.length === 0 || tracks.includes(track);
+export const forTrack = (tracks: Track[], track?: Track) => !track || tracks.length === 0 || tracks.includes(track);
 
 /** Skills, aliases and project tech the user can back up, for one track (untagged items count for every track). */
 export function profileTerms(p: Profile, track?: Track): ProfileTerm[] {
@@ -159,4 +160,129 @@ export function jdSummary(jd: ExtractJdOutput): string {
     jd.location ? `Location: ${jd.location}.` : '',
   ];
   return parts.filter(Boolean).join(' ');
+}
+
+// ---------- Honesty check for rewrites (section 11.7) ----------
+
+/** Rewrites may be at most this much longer than the original (section 9.2). */
+export const LENGTH_BUDGET = 1.1;
+export const maxCharsFor = (original: string) => Math.floor(original.length * LENGTH_BUDGET);
+
+const NUMBER_WORDS: Record<string, string> = {
+  two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10', eleven: '11', twelve: '12',
+  dozen: '12', dozens: '12', hundred: '100', hundreds: '100', thousand: '1000', thousands: '1000', million: '1000000', millions: '1000000',
+  twice: '2x', double: '2x', doubled: '2x', doubling: '2x', triple: '3x', tripled: '3x', tripling: '3x', half: '50%', halved: '50%', halving: '50%',
+};
+const SCALE: Record<string, number> = {
+  k: 1e3, thousand: 1e3, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9, lakh: 1e5, lakhs: 1e5, lac: 1e5, lacs: 1e5, cr: 1e7, crore: 1e7, crores: 1e7,
+};
+const NUMBER_RE =
+  /(?<![A-Za-z0-9.])(\d+(?:,\d+)*(?:\.\d+)?)(?:\s?(%|percent\b|per\s?cent\b)|\s?(x|times)\b|\s?(k|thousand|mn|million|m|bn|billion|b|lakhs?|lacs?|crores?|cr)\b)?(\+)?/gi;
+
+/** Numbers in one form: 1,000 = 1k = "1000"; 10 lakh = "1000000"; "20 percent" = "20%"; "50+" keeps its plus. */
+export function numbersIn(text: string): string[] {
+  const out: string[] = [];
+  const rest = text.replace(NUMBER_RE, (_all, digits: string, pct?: string, times?: string, scale?: string, plus?: string) => {
+    const n = Number(digits.replace(/,/g, '')) * (scale ? SCALE[scale.toLowerCase()]! : 1);
+    const value = String(Number(n.toPrecision(12)));
+    out.push(`${value}${pct ? '%' : times ? 'x' : ''}${plus ? '+' : ''}`);
+    return ' ';
+  });
+  for (const w of rest.toLowerCase().match(/[a-z]+/g) ?? []) if (NUMBER_WORDS[w]) out.push(NUMBER_WORDS[w]);
+  return out;
+}
+
+const SURFACES: Array<{ said: string; norm: string; exact?: RegExp }> = (() => {
+  const re = (t: string) => new RegExp(`(?<![A-Za-z0-9&])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9&+#])`);
+  return [
+    ...KNOWN_TERMS.map((said) => ({ said, norm: normTerm(said) })),
+    ...CASE_SENSITIVE_TERMS.map((said) => ({ said, norm: normTerm(said), exact: re(said) })),
+    ...SYNONYMS.flat().map((said) => ({ said, norm: normTerm(said), ...(CASE_SENSITIVE_SYNONYMS.has(said) ? { exact: re(said) } : {}) })),
+  ];
+})();
+
+const hasPhrase = (normText: string, norm: string) => norm !== '' && ` ${normText} `.includes(` ${norm} `);
+
+/** Known skills and tools named in a text, plus the given extra terms (e.g. the profile's own), by canonical key. */
+export function skillsIn(text: string, extra: string[] = []): Map<string, string> {
+  const n = normTerm(text);
+  const out = new Map<string, string>();
+  for (const s of SURFACES) if (s.exact ? s.exact.test(text) : hasPhrase(n, s.norm)) out.set(canonical(s.said), out.get(canonical(s.said)) ?? s.said);
+  for (const t of extra) if (normTerm(t).length >= 2 && hasPhrase(n, normTerm(t))) out.set(canonical(t), out.get(canonical(t)) ?? t);
+  return out;
+}
+
+/** Claims of seniority or merit a rewrite may not add on its own. */
+const CLAIM_RE = /\b(led|leading|leadership|managed|managing|mentored|supervised|headed|spearheaded|directed|owned|founded|award\w*|winning|expert\w*|senior|industry-leading|world-class|best-in-class|cutting-edge)\b/gi;
+
+export interface RewriteCheck {
+  original: string;
+  rewrite: string;
+  /** What backs this bullet up besides its own text: project tech, project name, company, job title. */
+  facts: string[];
+  /** Skill names and aliases anywhere in the profile, to tell "not in your profile" from "not in this bullet". */
+  profileSkills: string[];
+  /** Words that must not appear: skills the profile lacks and the hiring company's name. */
+  forbidden: string[];
+  maxChars: number;
+}
+
+/** Why a rewrite is not honest or too long; empty = accepted. Every check compares with this bullet's own facts. */
+export function rewriteProblems(c: RewriteCheck): string[] {
+  const problems: string[] = [];
+  const text = c.rewrite.trim();
+  if (!text) return ['the rewrite is empty'];
+  if (/[\r\n]/.test(text)) problems.push('it must be one line');
+  if (/\{[A-Z]+\}/.test(text)) problems.push('it contains a placeholder');
+  if (text.length > c.maxChars) problems.push(`${text.length} characters, the limit is ${c.maxChars}`);
+
+  const support = [c.original, ...c.facts].join(' . ');
+  const okSkills = skillsIn(support, c.profileSkills);
+  const inProfile = new Set(c.profileSkills.map(canonical));
+  const flagged = new Set<string>();
+  for (const [key, said] of skillsIn(text, c.profileSkills)) {
+    if (okSkills.has(key)) continue;
+    flagged.add(normTerm(said));
+    problems.push(inProfile.has(key) ? `adds "${said}", which this item does not mention` : `adds "${said}", which is not in your profile`);
+  }
+
+  const n = normTerm(text);
+  const nOriginal = normTerm(support);
+  for (const f of c.forbidden) {
+    const t = normTerm(f);
+    if (hasPhrase(n, t) && !hasPhrase(nOriginal, t) && !okSkills.has(canonical(f)) && !flagged.has(t)) {
+      flagged.add(t);
+      problems.push(`adds "${f}", which is not in your profile`);
+    }
+  }
+
+  const okNumbers = new Set(numbersIn(support));
+  for (const x of new Set(numbersIn(text))) {
+    // Dropping a "+" understates and is fine; adding one inflates.
+    if (!okNumbers.has(x) && !okNumbers.has(`${x}+`)) problems.push(`adds the number ${x}, which is not in the original`);
+  }
+
+  const okClaims = new Set((support.match(CLAIM_RE) ?? []).map((w) => w.toLowerCase()));
+  for (const w of new Set((text.match(CLAIM_RE) ?? []).map((x) => x.toLowerCase()))) if (!okClaims.has(w)) problems.push(`adds the claim "${w}"`);
+
+  // Any other new name (an employer, a product, a tool no list knows): capitalised mid-sentence, or oddly cased anywhere.
+  const okWords = new Set(nOriginal.split(' '));
+  // A supported skill may be written out or shortened: "ML" ↔ "Machine Learning".
+  for (const g of SYNONYMS) if (okSkills.has(canonical(g[0]!))) for (const t of g) for (const w of normTerm(t).split(' ')) okWords.add(w);
+  const known = (w: string) => okWords.has(w) || okWords.has(`${w}s`) || (w.endsWith('s') && okWords.has(w.slice(0, -1)));
+  const companies = new Set(KNOWN_COMPANIES.map(normTerm));
+  const reported = [...flagged].flatMap((f) => f.split(' '));
+  for (const m of text.matchAll(/[A-Za-z][A-Za-z0-9+#]*/g)) {
+    const w = m[0];
+    const low = normTerm(w);
+    if (known(low) || reported.includes(low)) continue;
+    const before = text.slice(0, m.index).trimEnd();
+    const starts = before === '' || /[.!?:;]$/.test(before);
+    const oddCase = /[A-Z0-9]/.test(w.slice(1));
+    if (oddCase || (/^[A-Z]/.test(w) && (!starts || companies.has(low)))) {
+      reported.push(low);
+      problems.push(`adds the name "${w}"`);
+    }
+  }
+  return problems;
 }

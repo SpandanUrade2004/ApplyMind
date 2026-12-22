@@ -108,6 +108,8 @@ export interface MessageMap {
   pinJdText: { req: { text: string; url?: string }; res: PinResult };
   /** Side panel: run extract_jd again on the pinned JD. */
   analyzeJd: { req: Record<string, never>; res: PinResult };
+  /** Side panel: reword the bullets that fit the pinned JD; the review is stored on the pinned JD (section 11.6–11.8). */
+  tailorResume: { req: Record<string, never>; res: { ok: true; proposed: number; rejected: number; failed?: string } | Fail };
   /** Dashboard: resume text (read from a PDF there) → identity read locally + parse_resume for the rest. */
   parseResume: {
     req: { text: string };

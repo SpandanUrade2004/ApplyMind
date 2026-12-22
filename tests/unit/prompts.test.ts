@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { describe, expect, it } from 'vitest';
-import { classifyFieldsPrompt, draftOpenAnswersPrompt, extractJdPrompt, parseResumePrompt } from '@/lib/prompts';
+import { classifyFieldsPrompt, draftOpenAnswersPrompt, extractJdPrompt, parseResumePrompt, rewriteBulletPrompt } from '@/lib/prompts';
 import { UNSURE_RULE } from '@/lib/prompts/types';
 import { LLM_CLASSIFIABLE_FIELD_TYPES } from '@/lib/fieldTypes';
 
 describe('prompt specs', () => {
-  for (const p of [classifyFieldsPrompt, draftOpenAnswersPrompt, extractJdPrompt, parseResumePrompt]) {
+  for (const p of [classifyFieldsPrompt, draftOpenAnswersPrompt, extractJdPrompt, parseResumePrompt, rewriteBulletPrompt]) {
     it(`${p.id} has a version, the unsure rule, numbered rules and examples`, () => {
       expect(p.version).toMatch(/^\d+\.\d+\.\d+$/);
       expect(p.system).toContain(UNSURE_RULE);
@@ -91,7 +91,7 @@ describe('strict-schema providers (OpenAI, Meta via OpenRouter)', () => {
     for (const [k, v] of Object.entries(n)) out.push(...nonStrict(v, `${path}.${k}`));
     return out;
   }
-  it.each([classifyFieldsPrompt, draftOpenAnswersPrompt, extractJdPrompt, parseResumePrompt])('$id lists every key as required', (p) => {
+  it.each([classifyFieldsPrompt, draftOpenAnswersPrompt, extractJdPrompt, parseResumePrompt, rewriteBulletPrompt])('$id lists every key as required', (p) => {
     expect(nonStrict(z.toJSONSchema(p.schema))).toEqual([]);
   });
 });

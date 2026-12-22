@@ -1,5 +1,5 @@
 // Side panel (section 8.7): Fill, Revert all, Save answers, per-site disable, staged status, and a per-field
-// review list with accept / edit / clear, and the pinned JD with its match score. Tailor resume arrives in week 8.
+// review list with accept / edit / clear, the pinned JD with its match score, and resume tailoring.
 import { useCallback, useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { Ban, Check, CheckCircle2, ClipboardCheck, LayoutDashboard, Loader2, Pencil, Pin, RotateCcw, Save, Wand2, X } from 'lucide-react';
@@ -14,6 +14,7 @@ import { summarizeCounts as summary, type FillStatus } from '@/lib/matcher';
 import { fillStateKey, sendMessage, stageKey, type PinResult, type EditAction, type FillReportItem, type TabFillState } from '@/lib/messages';
 import { getSettings, saveSettings } from '@/lib/settings';
 import { JdCard } from './JdCard';
+import { TailorCard } from './TailorCard';
 import { siteKey } from '@/lib/sites';
 import { cn } from '@/lib/utils';
 
@@ -233,6 +234,7 @@ export default function App() {
       </div>
 
       <JdCard pinning={pinning} onPinResult={onPinResult} />
+      <TailorCard />
 
       {grouped.map((g) => (
         <section key={g.status} className="flex flex-col gap-1.5">

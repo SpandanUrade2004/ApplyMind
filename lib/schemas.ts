@@ -10,7 +10,7 @@ import type {
   RequestLogEntry,
   ResumeVersion,
   PinnedJd,
-  Settings,
+  Settings, TailoredResume, Tailoring
 } from './types';
 
 const yearMonth = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM');
@@ -179,6 +179,38 @@ export const resumeVersionSchema = z.object({
   createdOn: z.number(),
 }) satisfies z.ZodType<ResumeVersion>;
 
+const strings = z.array(z.string());
+export const tailoredResumeSchema = z.object({
+  job: z.object({ company: z.string(), role: z.string(), url: z.string(), score: z.number(), jdText: z.string().optional() }),
+  summary: z.string().optional(),
+  skills: z.array(z.object({ group: z.string(), names: strings })),
+  experience: z.array(z.object({ title: z.string(), company: z.string(), dates: z.string(), mode: z.string().optional(), bullets: strings })),
+  projects: z.array(z.object({ name: z.string(), link: z.string().optional(), tech: strings, bullets: strings })),
+  education: z.array(z.object({ title: z.string(), place: z.string(), dates: z.string(), score: z.string().optional() })),
+  certifications: strings,
+  languages: strings,
+}) satisfies z.ZodType<TailoredResume>;
+
+export const tailoringSchema = z.object({
+  track: trackSchema.optional(),
+  createdAt: z.number(),
+  included: strings,
+  bullets: z.array(
+    z.object({
+      id: z.string(),
+      entryId: z.string(),
+      where: z.string(),
+      original: z.string(),
+      keywords: strings,
+      proposed: z.string().optional(),
+      rejected: z.object({ text: z.string(), problems: strings }).optional(),
+      note: z.string().optional(),
+      choice: z.enum(['original', 'proposed', 'edited']),
+      edited: z.string().optional(),
+    }),
+  ),
+}) satisfies z.ZodType<Tailoring>;
+
 export const promptTaskIdSchema = z.enum([
   'classify_fields',
   'draft_open_answers',
@@ -218,6 +250,8 @@ export const pinnedJdSchema = z.object({
   extracted: extractJdOutputSchema.optional(),
   analysisError: z.string().optional(),
   track: trackSchema.optional(),
+  tailoring: tailoringSchema.optional(),
+  resumeVersionId: z.string().optional(),
 }) satisfies z.ZodType<PinnedJd>;
 
 const providerIds = Object.keys(PROVIDER_LABELS) as [ProviderId, ...ProviderId[]];

@@ -8,10 +8,10 @@ import { db } from '@/lib/db';
 import { LLM_CLASSIFIABLE_FIELD_TYPES } from '@/lib/fieldTypes';
 import { isConfigured, runTask, testConnection, type TaskResult } from '@/lib/llm';
 import { parseProfileJson } from '@/lib/profile';
-import { classifyFieldsPrompt, draftOpenAnswersPrompt, extractJdPrompt } from '@/lib/prompts';
+import { classifyFieldsPrompt, draftOpenAnswersPrompt, extractJdPrompt, rewriteBulletPrompt } from '@/lib/prompts';
 import { assertNoPII } from '@/lib/redact';
 import { settingsSchema } from '@/lib/schemas';
-import { classifyCaseSchema, draftCaseSchema, extractJdCaseSchema, scoreExtractJd, PASS_RATE, passRate, scoreClassify, scoreDraft, withIdentity, type CaseResult, type DraftCase } from './score';
+import { classifyCaseSchema, draftCaseSchema, extractJdCaseSchema, rewriteCaseSchema, rewriteInput, scoreExtractJd, scoreRewrite, PASS_RATE, passRate, scoreClassify, scoreDraft, withIdentity, type CaseResult, type DraftCase } from './score';
 
 const load = (f: string) => JSON.parse(readFileSync(`tests/model-cases/${f}.json`, 'utf8')) as unknown;
 const env = process.env;
@@ -60,7 +60,7 @@ describe('model cases (live provider)', () => {
     const { identity } = parsed.profile;
     const ctx = { settings, identity };
 
-    // A wrong key, model id or stopped server would fail all 47 cases the same way: say so once instead.
+    // A wrong key, model id or stopped server would fail every case the same way: say so once instead.
     const hello = await patiently('connection check', () => testConnection(settings), (h) => !h.ok && / is busy right now/.test(h.error));
     if (!hello.ok) {
       const raw = (await db.requestLog.toArray()).at(-1)?.error ?? '';
@@ -103,8 +103,12 @@ describe('model cases (live provider)', () => {
       jdResults.push(res.ok ? scoreExtractJd(c, res.output) : { id: c.id, pass: false, why: res.error });
     }
 
+    const rewriteCases = rewriteCaseSchema.array().parse(load('rewrite_bullet'));
+    const rw = await run('rewrite_bullet', () => runTask(rewriteBulletPrompt, rewriteInput(rewriteCases), ctx));
+    const rewriteResults: CaseResult[] = rw.ok ? scoreRewrite(rewriteCases, rw.output) : rewriteCases.map((c) => ({ id: c.id, pass: false, why: rw.error }));
+
     const logs = await db.requestLog.toArray();
-    const all = [...classifyResults, ...draftResults, ...jdResults];
+    const all = [...classifyResults, ...draftResults, ...jdResults, ...rewriteResults];
     const line = (name: string, r: CaseResult[]) => `${name.padEnd(20)} ${r.filter((x) => x.pass).length}/${r.length}  ${(passRate(r) * 100).toFixed(0)}%`;
     report(
       [
@@ -112,6 +116,7 @@ describe('model cases (live provider)', () => {
         line('classify_fields', classifyResults),
         line('draft_open_answers', draftResults),
         line('extract_jd', jdResults),
+        line('rewrite_bullet', rewriteResults),
         line('TOTAL', all),
         ...all.filter((r) => !r.pass).map((r) => `  ✗ ${r.id}: ${r.why}`),
       ].join('\n'),

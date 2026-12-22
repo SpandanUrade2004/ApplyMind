@@ -24,24 +24,8 @@
   ]
  },
  {
-  "id": "ctc-drawn",
-  "label": "Last drawn salary per annum",
-  "kind": "text",
-  "expect": [
-   "current_ctc"
-  ]
- },
- {
   "id": "stipend-monthly",
   "label": "Monthly amount you expect during the internship (₹)",
-  "kind": "number",
-  "expect": [
-   "expected_stipend"
-  ]
- },
- {
-  "id": "stipend-pm",
-  "label": "Expected pay per month as an intern",
   "kind": "number",
   "expect": [
    "expected_stipend"
@@ -325,29 +309,8 @@
   ]
  },
  {
-  "id": "unk-ref",
-  "label": "Internal reference code",
-  "kind": "text",
-  "expect": [
-   "unknown"
-  ]
- },
- {
   "id": "yn-bike",
   "label": "Do you own a two-wheeler?",
-  "kind": "radio",
-  "options": [
-   "Yes",
-   "No"
-  ],
-  "expect": [
-   "yes_no_generic",
-   "unknown"
-  ]
- },
- {
-  "id": "yn-bond",
-  "label": "Will you sign a one-year service agreement?",
   "kind": "radio",
   "options": [
    "Yes",

@@ -24,6 +24,8 @@ export interface FillDecision {
 export interface MatchOptions {
   /** Field ids the user disabled on this site. */
   disabledFieldIds?: ReadonlySet<string>;
+  /** File name of the resume exported for this job, named in the note on resume upload fields. */
+  resumeFile?: string;
 }
 
 const SKIP_IF_FILLED_KINDS = new Set(['text', 'email', 'tel', 'number', 'date', 'textarea', 'select', 'combobox', 'radio']);
@@ -53,7 +55,12 @@ export function matchField(field: ScannedField, profile: Profile, opts: MatchOpt
     return {
       ...withType,
       status: 'needs_you',
-      note: type === 'resume_upload' || !type ? 'Upload your resume here yourself' : 'Upload this file yourself',
+      note:
+        type === 'resume_upload' || !type
+          ? opts.resumeFile
+            ? `Upload your resume here yourself: ${opts.resumeFile}`
+            : 'Upload your resume here yourself'
+          : 'Upload this file yourself',
     };
   }
   if (type === 'consent_checkbox') return { ...withType, status: 'needs_you', note: 'Read and tick this yourself if you agree' };

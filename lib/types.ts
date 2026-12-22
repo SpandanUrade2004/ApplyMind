@@ -146,10 +146,52 @@ export interface ResumeVersion {
   applicationId?: string;
   track: Track;
   jdKeywords: { matched: string[]; matchedAs: Record<string, string>; missing: string[] };
-  tailored: Profile['experience'] | unknown;
+  /** A TailoredResume (read it with tailoredResumeSchema: older or restored rows may differ). */
+  tailored: TailoredResume | unknown;
   pdfBlob?: Blob;
   pageCount: number;
   createdOn: number;
+}
+
+/** One bullet in the tailoring review: the original stays in use until the user accepts or edits (section 11.8). */
+export interface BulletReview {
+  id: string;
+  entryId: string;
+  where: string;
+  original: string;
+  /** Matched JD keywords this bullet backs up but does not say in the JD's words. */
+  keywords: string[];
+  /** A rewrite that passed the honesty check. */
+  proposed?: string;
+  /** A rewrite that failed it, shown with the reasons and never used. */
+  rejected?: { text: string; problems: string[] };
+  /** Why there is no rewrite. */
+  note?: string;
+  choice: 'original' | 'proposed' | 'edited';
+  edited?: string;
+  /** Short id used in the AI request; not stored. */
+  requestId?: string;
+}
+
+/** The tailoring in progress for the pinned JD. */
+export interface Tailoring {
+  track?: Track;
+  createdAt: number;
+  /** Experience and project ids on this resume. */
+  included: string[];
+  bullets: BulletReview[];
+}
+
+/** Resume content as exported, without identity (the PDF itself has it). */
+export interface TailoredResume {
+  job: { company: string; role: string; url: string; score: number; jdText?: string };
+  summary?: string;
+  skills: Array<{ group: string; names: string[] }>;
+  experience: Array<{ title: string; company: string; dates: string; mode?: string; bullets: string[] }>;
+  projects: Array<{ name: string; link?: string; tech: string[]; bullets: string[] }>;
+  education: Array<{ title: string; place: string; dates: string; score?: string }>;
+  certifications: string[];
+  languages: string[];
 }
 
 export type PromptTaskId =
@@ -196,6 +238,9 @@ export interface PinnedJd {
   analysisError?: string;
   /** Track chosen in the side panel (section 11.2). */
   track?: Track;
+  tailoring?: Tailoring;
+  /** Latest resume exported for this JD: linked to the application when it is logged. */
+  resumeVersionId?: string;
 }
 
 export type FieldKind =

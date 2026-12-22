@@ -38,10 +38,11 @@ import {
 } from '@/lib/messages';
 import type { JobInfo } from '@/lib/jobInfo';
 import { belongsTo, buildApplication, startSession, withPage, type ApplySession } from '@/lib/metrics';
-import { classifyFieldsPrompt, extractJdPrompt, parseResumePrompt } from '@/lib/prompts';
+import { classifyFieldsPrompt, extractJdPrompt, parseResumePrompt, rewriteBulletPrompt } from '@/lib/prompts';
 import { keepCopied } from '@/lib/prompts/parse_resume';
 import { identityForRedaction, parseIdentity } from '@/lib/resume';
-import { jdForDrafts, withJd } from '@/lib/jdUse';
+import { jdForDrafts, pinApplies, scoreFor, withJd } from '@/lib/jdUse';
+import { applyRewrites, defaultEntries, keepChoices, planRewrites, resumeFileName } from '@/lib/tailor';
 import { guessTrack } from '@/lib/validator';
 import { makeRedactor } from '@/lib/redact';
 import { getSettings } from '@/lib/settings';
@@ -231,6 +232,7 @@ async function logApplication(session: ApplySession, now: number): Promise<Appli
   // JD text, match score and track from the page or the pinned JD (section 11), never overwriting edits.
   const app = withJd(built, session.jdText, await db.pinnedJd.get('current'), await getProfile(), now);
   await db.applications.put(app);
+  if (app.resumeVersionId && app.resumeVersionId !== built.resumeVersionId) await db.resumeVersions.update(app.resumeVersionId, { applicationId: app.id });
   return app;
 }
 
@@ -351,6 +353,40 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
 
   analyzeJd: async () => analysePinned(),
 
+  tailorResume: async () => {
+    const pin = await db.pinnedJd.get('current');
+    if (!pin?.extracted) return { ok: false, error: 'Pin a job description first, so ApplyMind knows which skills it asks for.' };
+    const [profile, settings] = await Promise.all([getProfile(), getSettings()]);
+    if (!profile) return { ok: false, error: NO_PROFILE };
+    const track = pin.track;
+    // Entries the user ticked stay ticked, unless the track changed.
+    const included = pin.tailoring && pin.tailoring.track === track ? pin.tailoring.included : defaultEntries(profile, track);
+    const plan = planRewrites(profile, scoreFor(pin.extracted, profile, track), track, included, pin.company);
+    const answers = await keepAlive(() =>
+      Promise.all(
+        plan.requests.map((input) =>
+          draftSlots(() => runTask(rewriteBulletPrompt, input, { settings, identity: profile.identity, deps: { breaker } })),
+        ),
+      ),
+    );
+    const reviews = applyRewrites(plan, answers);
+    const saved = await db.transaction('rw', db.pinnedJd, async () => {
+      const latest = await db.pinnedJd.get('current');
+      if (!latest || latest.pinnedAt !== pin.pinnedAt || latest.track !== track) return false;
+      const bullets = keepChoices(reviews, latest.tailoring?.bullets);
+      await db.pinnedJd.put({ ...latest, tailoring: { ...(track ? { track } : {}), createdAt: Date.now(), included, bullets } });
+      return true;
+    });
+    if (!saved) return { ok: false, error: 'The pinned JD or track changed meanwhile. Tailor again.' };
+    const failed = answers.find((a) => !a.ok);
+    return {
+      ok: true,
+      proposed: reviews.filter((r) => r.proposed).length,
+      rejected: reviews.filter((r) => r.rejected).length,
+      ...(failed && !failed.ok ? { failed: failed.error } : {}),
+    };
+  },
+
   parseResume: async ({ text }) => {
     const settings = await getSettings();
     if (!isConfigured(settings)) return { ok: false, error: 'Set up AI in Settings first: it reads the resume sections. Your name and contact details are read locally.' };
@@ -376,8 +412,11 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     if (!profile) return { ok: false, error: NO_PROFILE };
     const settings = await getSettings();
     const disabledFieldIds = new Set(settings.disabledFields[siteKey(url)] ?? []);
-    const decisions = matchByRules(fields, profile, { disabledFieldIds });
-    const jdSummary = jdForDrafts(await db.pinnedJd.get('current'), jd, url, Date.now());
+    const pinned = await db.pinnedJd.get('current');
+    const made = pinApplies(pinned, jd, url, Date.now());
+    const resumeFile = made?.resumeVersionId ? resumeFileName(profile.identity.fullName, { company: made.company ?? '', role: made.role ?? '' }) : undefined;
+    const decisions = matchByRules(fields, profile, { disabledFieldIds, ...(resumeFile ? { resumeFile } : {}) });
+    const jdSummary = jdForDrafts(pinned, jd, url, Date.now());
     prefetchDrafts(sender.tab?.id, fields, decisions, profile, settings, jdSummary);
     return { ok: true, decisions };
   },

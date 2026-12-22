@@ -5,19 +5,20 @@ import { LLM_CLASSIFIABLE_FIELD_TYPES } from '@/lib/fieldTypes';
 import { parseProfileJson } from '@/lib/profile';
 import { draftOpenAnswersPrompt } from '@/lib/prompts';
 import { assertNoPII, makeRedactor } from '@/lib/redact';
-import { classifyCaseSchema, draftCaseSchema, extractJdCaseSchema, scoreExtractJd, passRate, scoreClassify, scoreDraft, withIdentity } from '../model-cases/score';
+import { classifyCaseSchema, draftCaseSchema, extractJdCaseSchema, rewriteCaseSchema, rewriteInput, scoreExtractJd, scoreRewrite, passRate, scoreClassify, scoreDraft, withIdentity } from '../model-cases/score';
 
 const load = (f: string) => JSON.parse(readFileSync(`tests/model-cases/${f}.json`, 'utf8')) as unknown;
 const classify = classifyCaseSchema.array().parse(load('classify_fields'));
 const drafts = draftCaseSchema.array().parse(load('draft_open_answers'));
 const jds = extractJdCaseSchema.array().parse(load('extract_jd'));
+const rewrites = rewriteCaseSchema.array().parse(load('rewrite_bullet'));
 const parsed = parseProfileJson(readFileSync('data/profile.example.json', 'utf8'));
 if (!parsed.ok) throw new Error(parsed.errors.join('\n'));
 const { identity } = parsed.profile;
 
 describe('model case files', () => {
   it('has 30–50 cases with unique ids and real field types', () => {
-    const all = [...classify, ...drafts, ...jds];
+    const all = [...classify, ...drafts, ...jds, ...rewrites];
     expect(all.length).toBeGreaterThanOrEqual(30);
     expect(all.length).toBeLessThanOrEqual(50);
     expect(new Set(classify.map((c) => c.id)).size).toBe(classify.length);
@@ -70,5 +71,28 @@ describe('extract_jd scoring', () => {
     expect(scoreExtractJd(c, out(['PRDs', 'KPI', 'A/B testing', 'SQL'], ['Figma', 'Python'])).pass).toBe(true);
     expect(scoreExtractJd(c, out(['PRDs', 'KPI', 'A/B testing', 'SQL', 'Java'], ['Figma', 'Python'])).pass).toBe(false);
     expect(scoreExtractJd(c, out(['PRDs', 'KPI', 'SQL'], ['Figma', 'Python'])).pass).toBe(false);
+  });
+});
+
+describe('rewrite_bullet scoring', () => {
+  const byId = (texts: Record<string, string>) => ({ rewrites: Object.entries(texts).map(([id, text]) => ({ id, text, usedKeywords: [] })) });
+  it('the originals are honest, and honest rewrites can pass every case', () => {
+    const { check } = rewriteInput(rewrites);
+    for (const c of rewrites) expect(check(c.id, c.text), c.id).toEqual([]);
+    const good = byId({
+      'rw-synonym': 'Built Machine Learning models in Python to flag late deliveries for 12 warehouses and alert managers',
+      'rw-tech': 'Built a LangChain RAG tool answering support staff questions from 200 PDF manuals',
+      'rw-indian-units': 'Cut monthly cloud spend by ₹1,50,000 (18%) by moving 3 JavaScript services to one server',
+      'rw-no-fit': 'Answered 40 customer emails a day and wrote the weekly summary',
+    });
+    expect(scoreRewrite(rewrites, good).filter((r) => !r.pass)).toEqual([]);
+  });
+  it('an invented tool, a changed number or an unused keyword fails', () => {
+    const bad = byId({
+      'rw-synonym': 'Built Machine Learning models in Python and Spark for 12 warehouses',
+      'rw-tech': 'Made a chat tool that answers questions from 200 PDF manuals for support staff',
+      'rw-indian-units': 'Cut monthly cloud spend by 25% by moving 3 JavaScript services to one server',
+    });
+    expect(scoreRewrite(rewrites, bad).map((r) => r.pass)).toEqual([false, false, false, false]);
   });
 });
