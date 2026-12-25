@@ -1,7 +1,7 @@
 // Matching step 4 (section 8.2): plan the single batched AI call from what rules left unresolved, and
 // apply its answer deterministically. The AI only names a field type, picks an existing option, or drafts
 // text; values for known types always come from the profile.
-import { FIELD_TYPE_SPECS, LLM_CLASSIFIABLE_FIELD_TYPES, resolveFromProfile, type FieldType } from './fieldTypes';
+import { asksForWriting, FIELD_TYPE_SPECS, LLM_CLASSIFIABLE_FIELD_TYPES, resolveFromProfile, type FieldType } from './fieldTypes';
 import { formatValue } from './formatter';
 import { countDecisions, type FillDecision } from './matcher';
 import { PROVIDER_LABELS } from './constants';
@@ -9,6 +9,7 @@ import type { ClassifyFieldsInput, ClassifyFieldsOutput } from './prompts/classi
 import type { DraftOpenAnswersInput, DraftOpenAnswersOutput } from './prompts/draft_open_answers';
 import type { TaskResult } from './llm';
 import type { Profile, ScannedField, Settings } from './types';
+import { courseDone } from './yesNo';
 
 const CHOICE_KINDS = new Set(['select', 'radio', 'combobox']);
 const TEXT_KINDS = new Set(['text', 'textarea']);
@@ -17,18 +18,13 @@ const MAX_FACTS = 25;
 
 const isTodo = (s: string | undefined) => !s || /\bTODO\b/.test(s);
 
-/** Month (1–12) after which a degree ending this year counts as completed (Indian courses end by May–July). */
-const COURSE_END_MONTH = 7;
-
 /**
  * Degree status in plain words. A course whose final year is over is "completed", even if the certificate has not
  * arrived; only a later end year (or this year before July) is "final-year / graduating".
  */
 export function degreeFact(e: Profile['education'][number], now: Date = new Date()): string {
   const name = `${e.degree}${e.branch ? ` in ${e.branch}` : ''}`;
-  const year = now.getFullYear();
-  const done = e.endYear < year || (e.endYear === year && now.getMonth() + 1 >= COURSE_END_MONTH);
-  return done ? `Completed ${name} in ${e.endYear}` : `${name} student, graduating in ${e.endYear}`;
+  return courseDone(e, now) ? `Completed ${name} in ${e.endYear}` : `${name} student, graduating in ${e.endYear}`;
 }
 
 /** Non-identity profile facts for drafts: education summary, skills, experience and project lines (rule 4: no identity). */
@@ -195,7 +191,8 @@ export function applyAiResult(
     };
 
     // Open questions: use the draft if the AI wrote one.
-    if (isOpen(type) || !c) {
+    // A question that wants prose gets the draft even if the AI saw a fact type in it ("What skills do you want to learn?").
+    if (isOpen(type) || !c || (asksForWriting(f) && draft && draft.confidence > 0 && draft.text.trim())) {
       return useDraft() ?? { ...d, fieldType: type, note: waiting(d.fieldId, 'Open question — write this yourself') };
     }
     if (type === 'unknown') {

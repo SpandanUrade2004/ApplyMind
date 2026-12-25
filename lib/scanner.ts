@@ -2,6 +2,7 @@
 // Pure DOM code: no extension APIs, so it is unit-tested with jsdom.
 import type { FieldKind, ScannedField } from './types';
 import { comboBox, comboValue, isComboInput, readComboOptions } from './combo';
+import { isSecretControl, isSecretLabel } from './secrets';
 import { cleanText, stripRequiredMarker, tidy, type SiteAdapter } from './sites/types';
 
 export interface Choice {
@@ -13,6 +14,8 @@ export interface Choice {
 /** Live handle to a scanned field; kept in the content script, never sent anywhere. */
 export interface FieldHandle {
   fieldId: string;
+  /** Question text, for messages about this field. */
+  label?: string;
   kind: FieldKind;
   /** Primary element: the input/select/textarea/editor, the first radio, or the ARIA widget. */
   el: HTMLElement;
@@ -36,7 +39,8 @@ export interface ScanResult {
 
 export const ID_ATTR = 'data-applymind-id';
 const LABEL_MAX = 300;
-const SKIP_INPUT_TYPES = new Set(['hidden', 'submit', 'button', 'reset', 'image']);
+/** 'search' boxes are part of the site, not of the application. Passwords are handled by lib/secrets.ts. */
+const SKIP_INPUT_TYPES = new Set(['hidden', 'submit', 'button', 'reset', 'image', 'search', 'password']);
 
 // ---------- DOM walking ----------
 
@@ -124,11 +128,24 @@ function cssPath(el: Element): string {
   return parts.join(' > ').replace(/ > >> > /g, ' >> ');
 }
 
-function assignId(el: Element, frame: string): string {
-  const existing = el.getAttribute(ID_ATTR);
-  if (existing) return existing;
-  const id = `${frame}|${cssPath(el)}`;
-  el.setAttribute(ID_ATTR, id);
+/** The question each id was given to. Multi-step forms reuse a box (or its place in the page) for the next question. */
+const idLabels = new WeakMap<Document, Map<string, string>>();
+
+/** Small changes to a label (a counter, an error text) do not make it another question. */
+function sameQuestion(a: string, b: string): boolean {
+  const x = a.toLowerCase().replace(/[\d\W_]+/g, ' ').trim();
+  const y = b.toLowerCase().replace(/[\d\W_]+/g, ' ').trim();
+  return x === y || (!!x && !!y && (x.includes(y) || y.includes(x)));
+}
+
+function assignId(el: Element, frame: string, label: string): string {
+  let labels = idLabels.get(el.ownerDocument);
+  if (!labels) idLabels.set(el.ownerDocument, (labels = new Map()));
+  const base = (el.getAttribute(ID_ATTR) ?? `${frame}|${cssPath(el)}`).replace(/~\d+$/, '');
+  let id = el.getAttribute(ID_ATTR) ?? base;
+  for (let n = 2; labels.has(id) && !sameQuestion(labels.get(id)!, label); n++) id = `${base}~${n}`;
+  if (!labels.has(id)) labels.set(id, label);
+  if (el.getAttribute(ID_ATTR) !== id) el.setAttribute(ID_ATTR, id);
   return id;
 }
 
@@ -190,9 +207,13 @@ function nativeLabel(el: Element): string {
 /** Placeholders like "eg. I am available in Pune…" are examples, not labels. */
 const EXAMPLE_PLACEHOLDER = /^\s*(e\.?\s?g\.?|for\s+example|example)\b[\s:.,-]*/i;
 
+/** "Type here...", "Start typing...", "Pick date...", "hello@example.com": prompts, not the question. */
+const PROMPT_PLACEHOLDER =
+  /^\W*((start\s+)?typ(e|ing)(\s+(here|your\s+(answer|message|response)(\s+here)?|a\s+message))?|(pick|choose|select)(\s+(an?|the|one))?(\s+(date|option|answer|file))?|search|(enter|write)(\s+(here|text|your\s+(answer|response)(\s+here)?))?|your\s+answer|\S+@\S+|[\d\s()+-]+)\W*$/i;
+
 function labelPlaceholder(el: Element): string {
-  const p = tidy(el.getAttribute('placeholder') ?? '');
-  return EXAMPLE_PLACEHOLDER.test(p) ? '' : p;
+  const p = tidy(el.getAttribute('placeholder') ?? el.getAttribute('data-placeholder') ?? '');
+  return EXAMPLE_PLACEHOLDER.test(p) || PROMPT_PLACEHOLDER.test(p) ? '' : p;
 }
 
 
@@ -232,6 +253,20 @@ function choiceText(el: Element): string {
   const next = el.nextSibling;
   if (next) return tidy(next.textContent ?? '');
   return (el as HTMLInputElement).value ?? '';
+}
+
+/** Is an ARIA radio, checkbox, option or toggle button on? */
+export function isAriaOn(el: Element): boolean {
+  return ['aria-checked', 'aria-selected', 'aria-pressed'].some((a) => el.getAttribute(a) === 'true');
+}
+
+/** Toggle buttons that answer one question, e.g. Ashby's Yes / No. Undefined for toolbars and single toggles. */
+function toggleButtons(el: Element): HTMLElement[] | undefined {
+  const role = el.getAttribute('role');
+  if (role !== 'group' && role !== 'radiogroup') return undefined;
+  const buttons = Array.from(el.querySelectorAll<HTMLElement>('button[aria-pressed]'));
+  if (buttons.length < 2 || buttons.length > 12 || buttons.some((b) => !cleanText(b) || b.getAttribute('type') === 'submit')) return undefined;
+  return el.querySelector('[role="radio"], textarea, select, [contenteditable="true"]') ? undefined : buttons;
 }
 
 function commonAncestor(els: Element[]): HTMLElement {
@@ -281,7 +316,7 @@ export function currentValueOf(h: FieldHandle): string {
   if (h.combo) return comboValue(el as HTMLInputElement);
   if (h.kind === 'radio') {
     const checked = h.choices?.find((c) =>
-      h.aria ? c.el.getAttribute('aria-checked') === 'true' : (c.el as HTMLInputElement).checked,
+      h.aria ? isAriaOn(c.el) : (c.el as HTMLInputElement).checked,
     );
     return checked?.text ?? '';
   }
@@ -325,9 +360,10 @@ export function scan(root: Document = document, adapter?: SiteAdapter): ScanResu
   };
 
   const add = (h: Omit<FieldHandle, 'fieldId'>, meta: ReturnType<typeof describe>, extra: Partial<ScannedField> = {}) => {
-    const fieldId = assignId(h.el, frame);
+    if (isSecretLabel(meta.label) && h.kind !== 'file') return;
+    const fieldId = assignId(h.el, frame, meta.label);
     if (handles.has(fieldId)) return;
-    const handle: FieldHandle = { ...h, fieldId };
+    const handle: FieldHandle = { ...h, fieldId, label: meta.label };
     handles.set(fieldId, handle);
     fields.push({
       fieldId,
@@ -344,6 +380,21 @@ export function scan(root: Document = document, adapter?: SiteAdapter): ScanResu
   for (const el of elements) {
     if (seen.has(el)) continue;
     const role = el.getAttribute('role');
+
+    // Toggle buttons (Yes / No), often with a hidden checkbox behind them
+    const toggles = el instanceof HTMLElement ? toggleButtons(el) : undefined;
+    if (toggles && el instanceof HTMLElement) {
+      allElements(el).forEach((c) => seen.add(c));
+      seen.add(el);
+      const usable = toggles.filter((b) => isVisible(b) && !isDisabled(b));
+      if (usable.length < 2) continue;
+      const meta = describe(el, () => groupLabel(el, usable[0]!));
+      add(
+        { kind: 'radio', el, container: el, aria: true, choices: usable.map((b) => ({ text: cleanText(b), el: b })) },
+        { ...meta, required: meta.required || el.querySelector('input[required]') !== null || el.getAttribute('aria-required') === 'true' },
+      );
+      continue;
+    }
 
     // Native radio groups
     if (el instanceof HTMLInputElement && el.type === 'radio') {
@@ -387,6 +438,7 @@ export function scan(root: Document = document, adapter?: SiteAdapter): ScanResu
     if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) {
       seen.add(el);
       if (el instanceof HTMLInputElement && SKIP_INPUT_TYPES.has(el.type)) continue;
+      if (isSecretControl(el) || el.closest('[role="search"]')) continue;
       if (isDisabled(el) || (el as HTMLInputElement).readOnly) continue;
       // react-select keeps a second, unreachable input for the browser's "required" check.
       if (el.getAttribute('aria-hidden') === 'true' && el.tabIndex === -1) continue;

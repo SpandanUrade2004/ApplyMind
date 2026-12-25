@@ -2,6 +2,7 @@
 // tracks edits so answers can be saved. Background calls window.__applymind.* via scripting.executeScript.
 // It never submits a form or clicks a submit button (rule 1).
 // Never import React, pdfjs-dist or @react-pdf/renderer here (rule 10).
+import { AssistWatcher } from '@/lib/assist';
 import { defineContentScript } from 'wxt/utils/define-content-script';
 import { TARGET_SITE_MATCHES } from '@/lib/constants';
 import { debug } from '@/lib/debug';
@@ -85,10 +86,52 @@ async function apply(decisions: FillDecision[], kinds: Map<string, ScannedField[
   return items;
 }
 
-async function fill(): Promise<FrameFillResult> {
+/** Assist mode: offers to fill fields that appear after a Fill (section 8.6). */
+const assist = new AssistWatcher({
+  scan: () => scan(document, pickAdapter(location.href)),
+  onNew: (fields, found) => {
+    for (const [id, h] of found) handles.set(id, h);
+    tracker.register(fields, found);
+  },
+  fill: async (ids) => {
+    const result = await runFill(ids);
+    if (result.ok) await sendMessage('assistFilled', { result }).catch(() => undefined);
+  },
+});
+
+async function watchForMore(afterFill: boolean): Promise<void> {
+  const res = await sendMessage('assistStatus', { url: location.href, afterFill }).catch(() => undefined);
+  if (res?.ok && res.active) assist.start();
+  else assist.stop();
+}
+
+/** One fill at a time per frame, from the side panel or the Assist chip. */
+let running: Promise<unknown> = Promise.resolve();
+function runFill(only?: ReadonlySet<string>): Promise<FrameFillResult> {
+  const work = async (): Promise<FrameFillResult> => {
+    assist.pause();
+    let done: string[] = [];
+    try {
+      const result = await fill(only);
+      if (result.ok) done = result.items.map((i) => i.fieldId);
+      return result;
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    } finally {
+      assist.resume(done);
+    }
+  };
+  const next = running.then(work, work);
+  running = next;
+  return next;
+}
+
+async function fill(only?: ReadonlySet<string>): Promise<FrameFillResult> {
   const url = location.href;
-  const scanned = scan(document, pickAdapter(url));
-  handles = scanned.handles;
+  const all = scan(document, pickAdapter(url));
+  const scanned = only ? { handles: all.handles, fields: all.fields.filter((f) => only.has(f.fieldId)) } : all;
+  if (only) for (const [id, h] of all.handles) handles.set(id, h);
+  else handles = all.handles;
   const { fields } = scanned;
   tracker.suppress = true;
   try {
@@ -193,6 +236,14 @@ async function edit(fieldId: string, action: EditAction, value?: string): Promis
   return { ok: true, value: currentValueOf(h) };
 }
 
+function locate(fieldId: string): boolean {
+  const h = handles.get(fieldId);
+  if (!h?.container.isConnected) return false;
+  h.container.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  (h.choices && !h.combo && h.kind !== 'select' ? h.choices[0]?.el : h.el)?.focus({ preventScroll: true });
+  return true;
+}
+
 function flush(trigger: FlushTrigger): void {
   if (!tracker.size) return;
   const entries = tracker.snapshot();
@@ -243,11 +294,16 @@ export default defineContentScript({
     // On-demand injection (executeScript) may run this file again in the same frame.
     if (window.__applymind) return;
     window.__applymind = {
-      fill: () => fill().catch((e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) })),
+      fill: async () => {
+        const result = await runFill();
+        if (result.ok) void watchForMore(true);
+        return result;
+      },
       revert: async () => {
-        const n = await filler.revertAll();
+        assist.stop();
+        const result = await filler.revertAll();
         tracker.forgetFills();
-        return n;
+        return result;
       },
       report: () => ({ ...pageReport(), url: location.href }),
       readJd: () => {
@@ -260,8 +316,10 @@ export default defineContentScript({
         return entries;
       },
       edit,
+      locate,
     };
     startTracking();
+    void watchForMore(false); // the next page of a form that is being filled
     debug('content script ready', location.host);
   },
 });

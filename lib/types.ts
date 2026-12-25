@@ -68,6 +68,8 @@ export interface Profile {
     city: string;
     state: string;
     pincode?: string;
+    /** Optional: an Indian state implies India. */
+    country?: string;
     linkedin?: string;
     github?: string;
     portfolio?: string;

@@ -1,8 +1,9 @@
 // Matching (section 8.2): step 1 (rules from profile) and step 5 (needs you). Step 4 (the batched AI call)
 // lives in aiStep.ts; the answer bank (steps 2–3) arrives in week 4.
-import { classifyField, FIELD_TYPE_SPECS, resolveFromProfile, type FieldType } from './fieldTypes';
+import { classifyField, educationLevel, FIELD_TYPE_SPECS, resolveFromProfile, type FieldType } from './fieldTypes';
 import { cgpaToPercentage, formatValue, percentageToCgpa } from './formatter';
 import type { Profile, ScannedField } from './types';
+import { answerYesNo } from './yesNo';
 
 export type FillStatus = 'filled' | 'suggested' | 'needs_you' | 'skipped';
 export type FillSource = 'profile' | 'ai' | 'bank' | 'none';
@@ -31,9 +32,10 @@ export interface MatchOptions {
 const SKIP_IF_FILLED_KINDS = new Set(['text', 'email', 'tel', 'number', 'date', 'textarea', 'select', 'combobox', 'radio']);
 
 /** Score conversion when the profile has the other unit (always a suggestion). */
-function convertedScore(type: FieldType, profile: Profile): { value: string; note: string } | undefined {
-  const ug = profile.education.find((e) => e.level === 'ug');
-  if (!ug) return undefined;
+function convertedScore(type: FieldType, profile: Profile, label: string): { value: string; note: string } | undefined {
+  const level = educationLevel(label);
+  const ug = profile.education.find((e) => e.level === level);
+  if (!ug || (level !== 'ug' && level !== 'pg')) return undefined;
   if (type === 'ug_percentage' && ug.score.kind === 'cgpa') {
     return { value: String(cgpaToPercentage(ug.score.value, ug.score.outOf)), note: 'Converted from CGPA × 9.5 — check your university formula' };
   }
@@ -65,7 +67,9 @@ export function matchField(field: ScannedField, profile: Profile, opts: MatchOpt
   }
   if (type === 'consent_checkbox') return { ...withType, status: 'needs_you', note: 'Read and tick this yourself if you agree' };
 
-  if (SKIP_IF_FILLED_KINDS.has(field.kind) && field.currentValue.trim() !== '') {
+  // Phone widgets start with the dial code ("+91"): that is not an answer yet.
+  const onlyDialCode = type === 'phone' && /^\+?\d{1,3}$/.test(field.currentValue.replace(/\s/g, ''));
+  if (SKIP_IF_FILLED_KINDS.has(field.kind) && field.currentValue.trim() !== '' && !onlyDialCode) {
     return { ...withType, status: 'skipped', note: 'Already has a value' };
   }
 
@@ -74,10 +78,16 @@ export function matchField(field: ScannedField, profile: Profile, opts: MatchOpt
   const spec = FIELD_TYPE_SPECS[type];
   if (spec.group === 'open') return { ...withType, status: 'needs_you', note: 'Open question — write or review this yourself' };
 
+  if (type === 'yes_no_generic') {
+    const answer = answerYesNo(field.label, profile);
+    const pick = answer && formatValue(type, answer.value, field);
+    if (answer && pick?.ok) return { ...withType, status: 'suggested', value: pick.value, source: 'profile', note: `From your profile: ${answer.why}. Check it` };
+  }
+
   let value = resolveFromProfile(type, profile, field);
   let conversionNote: string | undefined;
   if (value === undefined) {
-    const conv = convertedScore(type, profile);
+    const conv = convertedScore(type, profile, field.label);
     if (conv) {
       value = conv.value;
       conversionNote = conv.note;

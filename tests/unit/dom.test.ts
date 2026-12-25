@@ -150,7 +150,7 @@ describe('Internshala (synthetic)', () => {
     expect((document.getElementById('q-degree') as HTMLSelectElement).value).toBe('btech');
     expect(el('terms').checked).toBe(false);
 
-    expect(await filler.revertAll()).toBeGreaterThan(0);
+    expect((await filler.revertAll()).reverted).toBeGreaterThan(0);
     expect(el('avail-yes').checked).toBe(false);
     expect(el('q-stipend').value).toBe('');
     expect((document.getElementById('q-degree') as HTMLSelectElement).value).toBe('');

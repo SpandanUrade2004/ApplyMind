@@ -19,7 +19,7 @@ const hint = (f: ScannedField) => `${f.label} ${f.helperText ?? ''}`.toLowerCase
 export function normalize(s: string): string {
   return s
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/[^\p{L}\p{N}+#]+/gu, ' ') // + and # stay: C, C++ and C# are different answers
     .trim();
 }
 
@@ -39,9 +39,14 @@ export function parseNumber(s: string): number | undefined {
 
 const trim2 = (n: number) => String(Math.round(n * 100) / 100);
 
+/** Profile amounts are in rupees: a form that wants another currency is the user's to answer. */
+const FOREIGN_CURRENCY = /(\$|€|£|\b(usd|eur|gbp|aed|sgd|cad|aud|dollars?|euros?|pounds?|dirhams?)\b)/i;
+const NOT_RUPEES: FormatResult = { ok: false, reason: 'This asks for another currency than rupees, so answer it yourself' };
+
 /** CTC stored in LPA → what the field asks for. */
 function fitCtc(lpa: number, f: ScannedField): FormatResult {
   const h = hint(f);
+  if (FOREIGN_CURRENCY.test(h)) return NOT_RUPEES;
   const lakhs = /lakh|lakhs|lpa|\blac\b|in\s*l\b/.test(h);
   const monthly = /per\s*month|monthly|\/\s*month|p\.?\s*m\.?\b/.test(h);
   const rupees = /per\s*annum|annual|p\.?\s*a\.?\b|₹|\binr\b|rupees|\brs\.?\b/.test(h);
@@ -53,6 +58,7 @@ function fitCtc(lpa: number, f: ScannedField): FormatResult {
 
 function fitStipend(monthly: number, f: ScannedField): FormatResult {
   const h = hint(f);
+  if (FOREIGN_CURRENCY.test(h)) return NOT_RUPEES;
   if (/per\s*annum|annual|lpa|lakh/.test(h) && !/month/.test(h)) {
     return { ok: true, value: trim2((monthly * 12) / 100000), suggestion: 'Converted monthly stipend to LPA' };
   }
@@ -175,7 +181,7 @@ export function pickOption(
   for (const c of cands) {
     const nc = normalize(c);
     if (nc.length < 2) continue;
-    const re = new RegExp(`\\b${nc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${nc.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}+#])`, 'u');
     const hit = unique(options.filter((o) => re.test(normalize(o))));
     if (hit) return hit;
   }
@@ -225,6 +231,7 @@ function numericFor(type: FieldType, value: string): { value: number; unit: Unit
 function candidatesFor(type: FieldType, value: string): string[] {
   const out = [value];
   if (type === 'notice_period' && parseNumber(value) === 0) out.push('Immediate', 'Immediately', 'Immediate joiner', '0 days', '0');
+  if (type === 'phone_country_code') out.push(value.replace('+', ''));
   if (type === 'gender') out.push(value.charAt(0));
   if (type === 'available_from' && /^immediate(ly)?$/i.test(value)) out.push('Immediately', 'Immediate', 'Right away', 'ASAP', 'As soon as possible');
   if (type === 'degree') out.push(value.replace(/\./g, ''), value.replace(/\./g, '').replace(/\s+/g, ''));

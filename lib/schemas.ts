@@ -79,6 +79,7 @@ export const identitySchema = z.object({
   city: z.string(),
   state: z.string(),
   pincode: z.string().optional(),
+  country: z.string().optional(),
   linkedin: z.string().optional(),
   github: z.string().optional(),
   portfolio: z.string().optional(),

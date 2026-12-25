@@ -259,6 +259,7 @@ export function ProfilePage() {
           {idInput('pincode', 'Pincode')}
           {idInput('city', 'City')}
           {idInput('state', 'State')}
+          {idInput('country', 'Country (India if your state is Indian)')}
           <Field label="Address" className="sm:col-span-3">
             <Input value={id.address ?? ''} onChange={(e) => setId('address', e.target.value)} />
           </Field>

@@ -22,6 +22,8 @@ export const EMBEDDING_DIM = 384;
 /** Two questions are the same bank entry at this similarity (and a passing guard), section 8.5. */
 export const SAME_QUESTION_SIMILARITY = 0.92;
 
+/** Keyboard shortcut in the manifest that does the same as the Fill button. */
+export const FILL_COMMAND = 'fill-form';
 export const ASSIST_DEBOUNCE_MS = 400;
 export const DUPLICATE_APPLICATION_WINDOW_DAYS = 60;
 
@@ -39,6 +41,7 @@ export const TARGET_SITE_MATCHES = [
   'https://job-boards.eu.greenhouse.io/*',
   'https://jobs.lever.co/*',
   'https://jobs.eu.lever.co/*',
+  'https://jobs.ashbyhq.com/*',
   'https://*.myworkdayjobs.com/*',
 ] as const;
 

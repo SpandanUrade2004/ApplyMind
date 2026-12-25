@@ -35,6 +35,7 @@ for (const [site, url] of Object.entries(SITE_URLS)) {
       const reverted = await sendToBackground(extPage, 'revertTab', url);
       expect(reverted, reverted.error).toMatchObject({ ok: true });
       expect(reverted.reverted).toBeGreaterThan(synthetic ? 0 : -1);
+      expect(reverted.stuck).toEqual(site === 'greenhouse' ? ['Country'] : []);
       expect(await formState(page)).toEqual(before);
       await expect(page.locator('[data-applymind-status]')).toHaveCount(0);
       expect(await page.evaluate(() => (window as unknown as { __submitted?: boolean }).__submitted ?? false)).toBe(false);
@@ -63,6 +64,8 @@ const syntheticChecks: Record<string, (page: Page) => Promise<void>> = {
     await expect(page.locator('#phone')).toHaveValue('9000000000');
     const chosen = (id: string) => page.locator(`.select__control:has(#${id}) .select__single-value`);
     await expect(chosen('candidate-location')).toHaveText('Pune, Maharashtra, India');
+    await expect(chosen('country')).toHaveText('+91');
+    await expect(page.locator('.select__control:has(#country)')).toHaveAttribute('data-applymind-status', 'filled');
     await expect(chosen('q_relocate')).toHaveText('Yes');
     await expect(chosen('q_notice')).toHaveText('Immediate');
     // A visa question that mentions "current location" is the user's to answer; menus are closed again.
@@ -70,6 +73,15 @@ const syntheticChecks: Record<string, (page: Page) => Promise<void>> = {
     await expect(page.locator('.select__control:has(#q_visa)')).toHaveAttribute('data-applymind-status', 'needs_you');
     await expect(page.locator('[role="listbox"]')).toHaveCount(0);
     await expect(page.locator('#resume')).toHaveAttribute('title', /Upload your resume/);
+  },
+  ashby: async (page) => {
+    await expect(page.locator('#_systemfield_name')).toHaveValue('Asha Example');
+    await expect(page.locator('#city')).toHaveValue('Pune, Maharashtra, India');
+    await expect(page.locator('#start-box')).toHaveValue(/^\d\d\/\d\d\/20\d\d$/);
+    await expect(page.locator('#office [data-option="yes"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#office')).toHaveAttribute('data-applymind-status', 'suggested');
+    await expect(page.locator('#visa [aria-pressed="true"]')).toHaveCount(0); // visa questions are the user's
+    await expect(page.locator('#pct')).toHaveValue(''); // not a marks percentage
   },
   lever: async (page) => {
     await expect(page.locator('[name="name"]')).toHaveValue('Asha Example');

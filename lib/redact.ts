@@ -135,8 +135,8 @@ export class PIILeakError extends Error {
 
 /** Throws if anything identifying slips through. Used in tests and before every call in dev builds. */
 export function assertNoPII(text: string, id: Identity): void {
-  if (EMAIL_RE.test(text)) throw new PIILeakError('email');
-  EMAIL_RE.lastIndex = 0;
+  // Without the g flag: a global regex remembers where it stopped and could miss an email on the next call.
+  if (new RegExp(EMAIL_RE.source).test(text)) throw new PIILeakError('email');
   if (new RegExp(URL_RE.source, 'i').test(text)) throw new PIILeakError('url');
   if (new RegExp(PHONE_RE.source).test(text)) throw new PIILeakError('phone');
   for (const p of [id.phone, id.altPhone].filter(usable)) {

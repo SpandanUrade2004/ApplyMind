@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { LayoutDashboard, Loader2, PanelRight, RotateCcw, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { APP_NAME, PROVIDER_LABELS } from '@/lib/constants';
+import { APP_NAME, KEY_OPTIONAL_PROVIDERS, PROVIDER_LABELS } from '@/lib/constants';
 import { summarizeCounts as summary } from '@/lib/matcher';
-import { sendMessage } from '@/lib/messages';
+import { revertMessage, sendMessage } from '@/lib/messages';
 import { getSettings } from '@/lib/settings';
 import type { Settings } from '@/lib/types';
 
@@ -37,7 +37,7 @@ export default function App() {
 
   async function revert() {
     const res = await sendMessage('revertTab', { tabId: await activeTabId() });
-    setStatus(res.ok ? { kind: 'ok', text: `Reverted ${res.reverted} fields.` } : { kind: 'error', text: res.error });
+    setStatus(res.ok ? { kind: 'ok', text: revertMessage(res) } : { kind: 'error', text: res.error });
   }
 
   async function openSidePanel() {
@@ -56,7 +56,7 @@ export default function App() {
     window.close();
   }
 
-  const configured = settings && settings.apiKey && settings.model;
+  const configured = settings && settings.model.trim() && (settings.apiKey.trim() || KEY_OPTIONAL_PROVIDERS.has(settings.provider));
 
   return (
     <div className="flex w-72 flex-col gap-3 p-4">

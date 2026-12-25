@@ -9,15 +9,13 @@ import type { DraftOpenAnswersInput, DraftOpenAnswersOutput } from '@/lib/prompt
 import type { FillDecision } from '@/lib/matcher';
 import type { PinnedJd, Profile, ScannedField, Settings } from '@/lib/types';
 import { bankCandidates, matchFromBank, questionTexts, usableAnswer, type BankResult, type PastAnswer } from '@/lib/bank';
-import { CLASSIFY_TIMEOUT_MS, EMBEDDING_MODEL } from '@/lib/constants';
-
-const BREAKER_KEY = 'breaker';
+import { APP_NAME, CLASSIFY_TIMEOUT_MS, EMBEDDING_MODEL, FILL_COMMAND } from '@/lib/constants';
 import { embeddingsReady, embedLabels } from '@/lib/embed';
 import { planAnswerChanges, type CapturedField } from '@/lib/answers';
 import { db, getProfile } from '@/lib/db';
 import { debug } from '@/lib/debug';
 import { isConfigured, runTask, testConnection, type TaskResult } from '@/lib/llm';
-import { countDecisions, matchByRules } from '@/lib/matcher';
+import { countDecisions, matchByRules, summarizeCounts, type FillCounts } from '@/lib/matcher';
 import {
   applyKey,
   fillStateKey,
@@ -37,7 +35,7 @@ import {
   type TabFillState,
 } from '@/lib/messages';
 import type { JobInfo } from '@/lib/jobInfo';
-import { belongsTo, buildApplication, startSession, withPage, type ApplySession } from '@/lib/metrics';
+import { belongsTo, buildApplication, formKey, SESSION_IDLE_MS, startSession, withPage, type ApplySession } from '@/lib/metrics';
 import { classifyFieldsPrompt, extractJdPrompt, parseResumePrompt, rewriteBulletPrompt } from '@/lib/prompts';
 import { keepCopied } from '@/lib/prompts/parse_resume';
 import { identityForRedaction, parseIdentity } from '@/lib/resume';
@@ -49,6 +47,8 @@ import { getSettings } from '@/lib/settings';
 import { siteKey } from '@/lib/sites';
 import type { Application } from '@/lib/types';
 import { newId } from '@/lib/utils';
+
+const BREAKER_KEY = 'breaker';
 
 type Sender = Browser.runtime.MessageSender;
 type Handler<K extends MessageType> = (msg: Extract<Message, { type: K }>, sender: Sender) => Promise<ResponseOf<K>>;
@@ -291,6 +291,50 @@ async function recordFlush(tabId: number, url: string, page: PageReport, trigger
   });
 }
 
+/** What still needs the user, on the toolbar icon of this tab. */
+async function setBadge(tabId: number, counts: FillCounts | null, problem?: string): Promise<void> {
+  const text = problem ? '!' : !counts?.total ? '' : counts.needsYou ? String(counts.needsYou) : '✓';
+  const title = problem ?? (counts?.total ? `${APP_NAME}: ${summarizeCounts(counts)}` : APP_NAME);
+  try {
+    await browser.action.setBadgeText({ tabId, text });
+    await browser.action.setBadgeBackgroundColor({ tabId, color: text === '✓' ? '#16a34a' : '#dc2626' });
+    await browser.action.setTitle({ tabId, title });
+  } catch (e) {
+    debug('badge', e); // the tab was closed meanwhile
+  }
+}
+
+/** Stores a fill's results for the side panel and its counts for the metrics. `add` keeps the tab's earlier results (Assist mode). */
+async function recordFill(tabId: number, url: string, startedAt: number, frames: Array<Extract<FrameFillResult, { ok: true }>>, add: boolean): Promise<TabFillState> {
+  const session = await updateSession(tabId, async (s) => {
+    let next = s ?? startSession(undefined, url, startedAt);
+    for (const f of frames) {
+      if (f.items.length) next = withPage(next, f.page.pageId, f.page.metrics, Date.now());
+      next = withNames(next, { ...f.page.job, ...(f.page.jd ? { jd: f.page.jd } : {}) }, f);
+    }
+    return { next, result: next };
+  });
+  const key = fillStateKey(tabId);
+  const prev = add ? ((await browser.storage.session.get(key))[key] as TabFillState | undefined) : undefined;
+  const fresh = frames.flatMap((f) => f.items);
+  const ids = new Set(fresh.map((i) => i.fieldId));
+  const items = [...(prev?.items ?? []).filter((i) => !ids.has(i.fieldId)), ...fresh];
+  const aiNote = frames.find((f) => f.aiNote)?.aiNote;
+  const state: TabFillState = {
+    url,
+    startedAt: prev?.startedAt ?? startedAt,
+    finishedAt: Date.now(),
+    items,
+    counts: countDecisions(items),
+    ...(session.company ? { company: session.company } : {}),
+    ...(session.role ? { role: session.role } : {}),
+    ...(aiNote ? { aiNote } : {}),
+  };
+  await browser.storage.session.set({ [key]: state });
+  await setBadge(tabId, state.counts);
+  return state;
+}
+
 async function saveAnswers(url: string, entries: CapturedField[], tabId?: number): Promise<SaveAnswersResult> {
   const profile = await getProfile();
   if (!profile) return { ok: false, error: NO_PROFILE };
@@ -503,6 +547,37 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     return res.ok ? { ok: true, embedded: res.embedded } : res;
   },
 
+  assistStatus: async ({ url, afterFill }, sender) => {
+    const tabId = sender.tab?.id;
+    const settings = await getSettings();
+    if (tabId === undefined || !settings.assistMode || (await isSiteDisabled(sender.tab?.url ?? url))) return { ok: true, active: false };
+    if (afterFill) return { ok: true, active: true };
+    const session = (await browser.storage.session.get(applyKey(tabId)))[applyKey(tabId)] as ApplySession | undefined;
+    return { ok: true, active: !!session && session.formKey === formKey(url) && Date.now() - session.lastActivity < SESSION_IDLE_MS };
+  },
+
+  assistFilled: async ({ result }, sender) => {
+    const tab = sender.tab;
+    if (tab?.id === undefined || !tab.url) return { ok: false, error: 'No tab' };
+    await setStage(tab.id, null);
+    await recordFill(tab.id, tab.url, Date.now(), [result], true);
+    return { ok: true };
+  },
+
+  locateField: async ({ tabId, fieldId }) => {
+    try {
+      const results = await browser.scripting.executeScript({
+        target: { tabId, allFrames: true },
+        func: (id: string) => window.__applymind?.locate(id) ?? false,
+        args: [fieldId],
+      });
+      return results.some((r) => r.result === true) ? { ok: true } : { ok: false, error: 'This field is no longer on the page. Click Fill again.' };
+    } catch (e) {
+      debug('locateField failed', e);
+      return { ok: false, error: UNREACHABLE };
+    }
+  },
+
   fillTab: async ({ tabId }) => {
     const tab = await resolveTab(tabId);
     if (!tab?.id || isRestrictedUrl(tab.url)) return { ok: false, error: 'Open a job application page first.' };
@@ -534,27 +609,8 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     const firstError = frames.find((f): f is { ok: false; error: string } => !f.ok)?.error;
     if (!items.length && firstError) return { ok: false, error: firstError };
 
-    const aiNote = ok.find((f) => f.aiNote)?.aiNote;
-    const session = await updateSession(id, async (s) => {
-      let next = s ?? startSession(undefined, tab.url!, startedAt);
-      for (const f of ok) {
-        if (f.items.length) next = withPage(next, f.page.pageId, f.page.metrics, Date.now());
-        next = withNames(next, { ...f.page.job, ...(f.page.jd ? { jd: f.page.jd } : {}) }, f);
-      }
-      return { next, result: next };
-    });
-    const state: TabFillState = {
-      url: tab.url!,
-      startedAt,
-      finishedAt: Date.now(),
-      items,
-      counts: countDecisions(items),
-      ...(session.company ? { company: session.company } : {}),
-      ...(session.role ? { role: session.role } : {}),
-      ...(aiNote ? { aiNote } : {}),
-    };
-    await browser.storage.session.set({ [fillStateKey(tab.id)]: state });
-    return { ok: true, counts: state.counts, ...(aiNote ? { aiNote } : {}) };
+    const { counts, aiNote } = await recordFill(id, tab.url!, startedAt, ok, false);
+    return { ok: true, counts, ...(aiNote ? { aiNote } : {}) };
   },
 
   revertTab: async ({ tabId }) => {
@@ -563,11 +619,12 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     try {
       const results = await browser.scripting.executeScript({
         target: { tabId: tab.id, allFrames: true },
-        func: () => window.__applymind?.revert() ?? Promise.resolve(0),
+        func: () => window.__applymind?.revert() ?? Promise.resolve({ reverted: 0, stuck: [] as string[] }),
       });
-      const reverted = results.reduce((n, r) => n + (typeof r.result === 'number' ? r.result : 0), 0);
+      const parts = results.map((r) => r.result as Awaited<ReturnType<ContentApi['revert']>> | undefined).filter((r) => !!r);
       await browser.storage.session.remove(fillStateKey(tab.id));
-      return { ok: true, reverted };
+      await setBadge(tab.id, null);
+      return { ok: true, reverted: parts.reduce((n, r) => n + r.reverted, 0), stuck: parts.flatMap((r) => r.stuck) };
     } catch (e) {
       debug('revertTab failed', e);
       return { ok: false, error: UNREACHABLE };
@@ -645,7 +702,9 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
         if (action === 'clear') return { ...i, status: 'needs_you', value: undefined, note: 'Cleared by you' };
         return { ...i, status: 'filled', value: result.ok ? result.value : i.value, note: action === 'accept' ? 'Accepted by you' : 'Edited by you' };
       });
-      await browser.storage.session.set({ [key]: { ...state, items, counts: countDecisions(items) } satisfies TabFillState });
+      const next: TabFillState = { ...state, items, counts: countDecisions(items) };
+      await browser.storage.session.set({ [key]: next });
+      await setBadge(tabId, next.counts);
     }
     return result;
   },
@@ -665,6 +724,18 @@ export default defineBackground(() => {
         sendResponse({ ok: false, error: err instanceof Error ? err.message : String(err) });
       });
     return true; // keep the channel open for the async response
+  });
+
+  // The API key is in storage.local, which content scripts can read by default. They never need it.
+  void browser.storage.local.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+
+  // Keyboard shortcut (chrome://extensions/shortcuts): the same as the Fill button.
+  browser.commands?.onCommand.addListener((command, tab) => {
+    if (command !== FILL_COMMAND || tab?.id === undefined) return;
+    const tabId = tab.id;
+    void handlers.fillTab!({ type: 'fillTab', tabId }, {} as Sender)
+      .then((res) => (res.ok ? undefined : setBadge(tabId, null, res.error)))
+      .catch((e: unknown) => debug('shortcut fill failed', e));
   });
 
   // Fill state belongs to one page load.

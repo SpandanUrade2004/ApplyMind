@@ -17,7 +17,7 @@ const QUALIFIER_GROUPS: Array<{ name: string; sides: RegExp[] }> = [
 const EDUCATION_LEVELS: Array<{ name: string; re: RegExp }> = [
   { name: '10th', re: /\b(10th|tenth|ssc|sslc|class\s*(x|10)|matric(ulation)?|secondary\s+school)\b/i },
   { name: '12th', re: /\b(12th|twelfth|hsc|class\s*(xii|12)|intermediate|higher\s+secondary|pre[-\s]?university|puc)\b/i },
-  { name: 'ug', re: /\b(ug|under\s*graduat\w*|graduation|bachelor'?s?|b\.?\s?tech|b\.?\s?e\b|b\.?\s?sc|bca|b\.?\s?com|degree)\b/i },
+  { name: 'ug', re: /\b(ug|under\s*graduat\w*|graduation|bachelor'?s?|b\.?\s?tech|b\.\s?e\b|b\.?\s?sc|bca|b\.?\s?com|degree)\b/i },
   { name: 'pg', re: /\b(pg|post\s*graduat\w*|master'?s?|m\.?\s?tech|m\.?\s?sc|mca|mba)\b/i },
   { name: 'diploma', re: /\bdiploma\b/i },
 ];
@@ -65,8 +65,15 @@ function numbersIn(text: string): string[] {
   return [...text.matchAll(/\d+(?:[.,]\d+)?/g)].map((m) => m[0].replace(/,/g, '')).sort();
 }
 
-function placesIn(text: string): string[] {
-  const found = PLACE_RES.filter(({ re }) => re.test(text)).map(({ p }) => p);
+/** Old and new names of one city. */
+const SAME_PLACE: Record<string, string> = {
+  bangalore: 'bengaluru', madras: 'chennai', calcutta: 'kolkata', baroda: 'vadodara', allahabad: 'prayagraj', cochin: 'kochi',
+  trivandrum: 'thiruvananthapuram', calicut: 'kozhikode', trichy: 'tiruchirappalli', pondicherry: 'puducherry', mysore: 'mysuru',
+  mangalore: 'mangaluru', belgaum: 'belagavi', vizag: 'visakhapatnam', bombay: 'mumbai', gurgaon: 'gurugram', 'new delhi': 'delhi', 'on site': 'onsite',
+};
+
+export function placesIn(text: string): string[] {
+  const found = PLACE_RES.filter(({ re }) => re.test(text)).map(({ p }) => SAME_PLACE[p] ?? p);
   return [...new Set(found)].sort();
 }
 

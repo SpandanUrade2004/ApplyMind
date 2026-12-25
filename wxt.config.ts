@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { defineConfig } from 'wxt';
 import tailwindcss from '@tailwindcss/vite';
-import { API_HOST_PERMISSIONS, OPTIONAL_HOST_PERMISSIONS, APP_NAME, TARGET_SITE_MATCHES } from './lib/constants';
+import { API_HOST_PERMISSIONS, OPTIONAL_HOST_PERMISSIONS, APP_NAME, FILL_COMMAND, TARGET_SITE_MATCHES } from './lib/constants';
 
 // The ONNX runtime that Transformers.js uses (WebGPU build, JSEP variant) is copied into the extension under /ort/:
 // extension CSP only allows scripts from the extension itself, so it cannot be loaded from a CDN (section 10).
@@ -44,5 +44,6 @@ export default defineConfig({
       extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
     },
     action: { default_title: APP_NAME },
+    commands: { [FILL_COMMAND]: { suggested_key: { default: 'Alt+Shift+F' }, description: 'Fill the form on this page' } },
   },
 });

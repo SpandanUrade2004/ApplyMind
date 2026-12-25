@@ -1,10 +1,11 @@
+import { ashbyAdapter } from './ashby';
 import { googleFormsAdapter } from './googleForms';
 import { greenhouseAdapter } from './greenhouse';
 import { internshalaAdapter } from './internshala';
 import { leverAdapter } from './lever';
 import type { SiteAdapter } from './types';
 
-export const SITE_ADAPTERS: SiteAdapter[] = [internshalaAdapter, googleFormsAdapter, greenhouseAdapter, leverAdapter];
+export const SITE_ADAPTERS: SiteAdapter[] = [internshalaAdapter, googleFormsAdapter, greenhouseAdapter, leverAdapter, ashbyAdapter];
 
 export function pickAdapter(href: string): SiteAdapter | undefined {
   let url: URL;

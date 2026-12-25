@@ -30,6 +30,8 @@
         <div id="upload-label-cover_letter" class="label upload-label">Cover Letter</div>
         <button type="button">Attach</button><label class="visually-hidden" for="cover_letter">Attach</label><input id="cover_letter" type="file" />
       </div>
+      <!-- The live country box shows only the dial code after a pick. -->
+      <div class="select" data-id="country" data-label="Country" data-options="United States +1|India +91" data-short="1"></div>
       <div class="select" data-id="q_relocate" data-label="Are you willing to relocate?" data-options="Yes|No"></div>
       <div class="select" data-id="q_notice" data-label="What is your notice period?" data-options="Immediate|30 days|60 days"></div>
       <div class="select" data-id="q_visa" data-label="Will you require sponsorship for a visa to remain in your current location?" data-options="Yes|No"></div>
@@ -37,7 +39,7 @@
     </form>
     <script>
       document.querySelectorAll('.select').forEach((root) => {
-        const { id, label, options, search } = root.dataset;
+        const { id, label, options, search, short } = root.dataset;
         root.innerHTML =
           `<label id="${id}-label" for="${id}">${label}<span aria-hidden="true">*</span></label>` +
           `<div class="select-shell"><div class="select__control"><div class="select__value-container"><div class="select__placeholder" id="react-select-${id}-placeholder">Select...</div>` +
@@ -54,7 +56,7 @@
         };
         const choose = (text) => {
           control.querySelector('.select__single-value')?.remove();
-          if (text) control.insertAdjacentHTML('afterbegin', `<div class="select__single-value">${text}</div>`);
+          if (text) control.insertAdjacentHTML('afterbegin', `<div class="select__single-value">${short ? text.split(' ').pop() : text}</div>`);
           input.value = '';
           close();
         };
@@ -77,7 +79,7 @@
         });
         input.addEventListener('keydown', (e) => {
           if (e.key === 'Escape') close();
-          if (e.key === 'Backspace' && !input.value) choose('');
+          if (e.key === 'Backspace' && !input.value && !short) choose(''); // the live country box cannot be emptied
         });
         if (search) input.addEventListener('input', () => {
           const q = input.value.toLowerCase();

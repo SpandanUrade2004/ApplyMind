@@ -37,7 +37,7 @@ export const MVP_MEDIAN_SEC = 600;
 export function formKey(href: string): string {
   try {
     const u = new URL(href);
-    const path = u.pathname.replace(/\/(viewform|formResponse|apply|thanks)$/i, '').replace(/\/+$/, '');
+    const path = u.pathname.replace(/\/(viewform|formResponse|apply|application|thanks)$/i, '').replace(/\/+$/, '');
     // Some boards identify the job only in the query (e.g. Greenhouse embeds); other parameters are tracking noise.
     const ids = ['gh_jid', 'token', 'jobId', 'job_id', 'jk'].flatMap((k) => (u.searchParams.has(k) ? [`${k}=${u.searchParams.get(k)}`] : []));
     return `${u.hostname}${path}${ids.length ? `?${ids.join('&')}` : ''}`;

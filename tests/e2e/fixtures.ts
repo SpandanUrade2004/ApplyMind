@@ -13,6 +13,7 @@ export const SITE_URLS: Record<string, string> = {
   internshala: 'https://internshala.com/application/form/applymind-test',
   greenhouse: 'https://job-boards.greenhouse.io/acme/jobs/1234567',
   lever: 'https://jobs.lever.co/acme/00000000-0000-4000-8000-000000000000/apply',
+  ashby: 'https://jobs.ashbyhq.com/acme/00000000-0000-4000-8000-000000000000/application',
 };
 
 export function fixturePages(site: string): Array<{ name: string; file: string }> {
@@ -86,7 +87,7 @@ export async function openFixture(context: BrowserContext, site: string, url: st
   return page;
 }
 
-type Res = { ok: boolean; error?: string; counts?: Record<string, number>; reverted?: number };
+type Res = { ok: boolean; error?: string; counts?: Record<string, number>; reverted?: number; stuck?: string[] };
 
 /** Sends a message to background from the extension page, targeting the tab with this URL. */
 export async function sendToBackground(extPage: Page, type: 'fillTab' | 'revertTab', url: string): Promise<Res> {
@@ -109,12 +110,12 @@ export async function sendToBackground(extPage: Page, type: 'fillTab' | 'revertT
 /** Every control's value / checked state, plus ARIA state, for before/after comparison. */
 export async function formState(page: Page): Promise<string[]> {
   return page.evaluate(() =>
-    Array.from(document.querySelectorAll('input, select, textarea, [contenteditable], [role="radio"], [role="checkbox"], [role="option"]')).map(
+    Array.from(document.querySelectorAll('input, select, textarea, [contenteditable], [role="radio"], [role="checkbox"], [role="option"], [aria-pressed]')).map(
       (el) => {
         if (el instanceof HTMLInputElement) return `${el.type}:${el.type === 'radio' || el.type === 'checkbox' ? el.checked : el.value}`;
         if (el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) return el.value;
         if (el.hasAttribute('contenteditable')) return el.textContent ?? '';
-        return `${el.getAttribute('aria-checked') ?? ''}${el.getAttribute('aria-selected') ?? ''}`;
+        return `${el.getAttribute('aria-checked') ?? ''}${el.getAttribute('aria-selected') ?? ''}${el.getAttribute('aria-pressed') ?? ''}`;
       },
     ),
   );

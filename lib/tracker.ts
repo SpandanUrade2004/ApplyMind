@@ -18,7 +18,11 @@ interface Entry {
   flushedValue?: string;
   /** Already had a value before Fill and was left as is: not part of the fill metrics. */
   prefilled: boolean;
+  /** Its element now asks another question (multi-step forms): the last value seen is the answer. */
+  frozen?: boolean;
 }
+
+const isLive = (e: Entry) => !e.frozen && e.handle.el.isConnected;
 
 export class EditTracker {
   private entries = new Map<string, Entry>();
@@ -40,6 +44,7 @@ export class EditTracker {
       const d = byId.get(f.fieldId);
       const prev = this.entries.get(f.fieldId);
       const value = currentValueOf(h);
+      for (const [id, e] of this.entries) if (id !== f.fieldId && e.handle.el === h.el) e.frozen = true;
       const filled = d && (d.status === 'filled' || d.status === 'suggested') && d.value !== undefined;
       this.entries.set(f.fieldId, {
         field: f,
@@ -59,6 +64,7 @@ export class EditTracker {
     if (!(target instanceof Element)) return undefined;
     for (const e of this.entries.values()) {
       const h = e.handle;
+      if (e.frozen) continue;
       if (h.el === target || h.el.contains(target) || h.container.contains(target) || h.choices?.some((c) => c.el === target || c.el.contains(target))) {
         return e;
       }
@@ -89,7 +95,7 @@ export class EditTracker {
     for (const e of this.entries.values()) {
       e.autoValue = undefined;
       e.source = 'none';
-      if (e.handle.el.isConnected) e.value = currentValueOf(e.handle);
+      if (isLive(e)) e.value = currentValueOf(e.handle);
       e.edited = false;
     }
   }
@@ -104,7 +110,7 @@ export class EditTracker {
   metrics(): PageMetrics {
     const m: PageMetrics = { fieldsTotal: 0, fieldsAutoFilled: 0, fieldsUserEdited: 0 };
     for (const e of this.entries.values()) {
-      const value = e.handle.el.isConnected ? currentValueOf(e.handle) : e.value;
+      const value = isLive(e) ? currentValueOf(e.handle) : e.value;
       if (e.prefilled && !e.edited) continue;
       m.fieldsTotal++;
       if (e.autoValue !== undefined && value === e.autoValue) m.fieldsAutoFilled++;
@@ -117,7 +123,7 @@ export class EditTracker {
   snapshot(): CapturedField[] {
     const out: CapturedField[] = [];
     for (const e of this.entries.values()) {
-      if (e.handle.el.isConnected) {
+      if (isLive(e)) {
         e.value = currentValueOf(e.handle);
         if (e.autoValue !== undefined) e.edited = e.value !== e.autoValue;
       }

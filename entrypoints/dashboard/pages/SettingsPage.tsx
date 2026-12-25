@@ -1,5 +1,5 @@
 // Settings (section 13.7). Week 1: provider, model, key, thresholds, toggles, Test connection, privacy notes.
-// Backup export / restore is in BackupCard; Clear all data arrives with the week 6 dashboard work.
+// Backup export / restore and Clear all data are in BackupCard.
 import { useEffect, useState } from 'react';
 import { Eye, EyeOff, Loader2, PlugZap, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -188,6 +188,10 @@ export function SettingsPage() {
           {threshold('autoFillThreshold', 'Auto-fill from answer bank', 'At or above: filled (green).')}
           {threshold('suggestThreshold', 'Suggest from answer bank', 'Between this and auto-fill: suggestion (yellow).')}
           {threshold('llmConfidenceThreshold', 'AI confidence', 'Below: highlighted for you to check.')}
+          <label className="flex items-center gap-2 text-sm sm:col-span-3">
+            <input type="checkbox" checked={s.assistMode} onChange={(e) => update('assistMode', e.target.checked)} />
+            Offer to fill new questions as they appear (after your first Fill on a form)
+          </label>
         </CardContent>
       </Card>
 

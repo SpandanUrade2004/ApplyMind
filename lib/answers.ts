@@ -7,6 +7,7 @@ import { classifyField, FIELD_TYPE_SPECS, normalizeLabel, type FieldType } from 
 import { guardMatch } from './guard';
 import type { FillSource } from './matcher';
 import { removeCompany, type Redactor } from './redact';
+import { isNeverStored } from './secrets';
 import type { Answer, AnswerType, FieldKind } from './types';
 import { newId } from './utils';
 
@@ -69,6 +70,7 @@ export function planAnswerChanges(entries: CapturedField[], existingIn: Answer[]
     const skip = (reason: string) => out.skipped.push({ label: e.label, reason });
     if (!value) continue;
     if (e.kind === 'file') continue;
+    if (isNeverStored(e.label)) continue;
     if (NEVER_STORE.has(type)) continue;
     if (FIELD_TYPE_SPECS[type].identity) {
       skip('identity field (comes from your profile)');

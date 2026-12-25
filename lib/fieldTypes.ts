@@ -1,6 +1,7 @@
 // Field-type taxonomy (section 7). Every form field maps to exactly one type.
 // Identity types are resolved locally and are never sent to an LLM.
 import { TODO_MARKER } from './constants';
+import { placesIn } from './guard';
 import type { AnswerType, EducationEntry, FieldKind, Profile, ScannedField } from './types';
 
 export const IDENTITY_FIELD_TYPES = [
@@ -16,6 +17,8 @@ export const IDENTITY_FIELD_TYPES = [
   'city',
   'state',
   'pincode',
+  'country',
+  'phone_country_code',
   'current_location',
   'linkedin',
   'github',
@@ -112,6 +115,48 @@ function edu(profile: Profile, level: EducationEntry['level']): EducationEntry |
   return profile.education.find((e) => e.level === level);
 }
 
+const PG = /\b(post\s*-?\s*graduat\w*|pg|master'?s?\s*(degree|cgpa|gpa|percentage|college|university|in\b|\()|master'?s|m\.?\s?tech|m\.?\s?sc|mba|mca|ph\.?\s?d|doctora\w*)\b/i;
+const UG = /(?<!post[\s-]*)\b(ug|under\s*-?\s*graduat\w*|graduation|bachelor'?s?|b\.?\s?tech|b\.\s?e|b\.?\s?sc|bca|b\.?\s?com)\b/i;
+
+/** The level a question names: "Master's CGPA" must never get the bachelor's score. `undefined` = cannot tell. */
+export function educationLevel(label: string): EducationEntry['level'] | undefined {
+  if (TWELFTH.test(label)) return 'class12';
+  if (TENTH.test(label)) return 'class10';
+  if (/\bhigh\s*school\b/i.test(label)) return undefined; // class 10 in India, class 12 elsewhere
+  if (/\bdiploma\b/i.test(label) && !UG.test(label)) return 'diploma';
+  if (PG.test(label) && !UG.test(label)) return 'pg';
+  return 'ug';
+}
+
+function eduFor(profile: Profile, label: string): EducationEntry | undefined {
+  // "Highest qualification": the postgraduate degree if there is one.
+  if (/\bhighest\b/i.test(label)) return edu(profile, 'pg') ?? edu(profile, 'ug') ?? edu(profile, 'diploma');
+  const level = educationLevel(label);
+  return level && edu(profile, level);
+}
+
+const INDIAN_STATES =
+  /^(andhra pradesh|arunachal pradesh|assam|bihar|chhattisgarh|goa|gujarat|haryana|himachal pradesh|jharkhand|karnataka|kerala|madhya pradesh|maharashtra|manipur|meghalaya|mizoram|nagaland|odisha|orissa|punjab|rajasthan|sikkim|tamil nadu|telangana|tripura|uttar pradesh|uttarakhand|west bengal|delhi|new delhi|nct of delhi|chandigarh|puducherry|jammu (and|&) kashmir|ladakh)$/i;
+
+/** The profile's country, or India when its state is an Indian one. */
+export function countryOf(p: Profile): string | undefined {
+  return v(p.identity.country) ?? (INDIAN_STATES.test(p.identity.state.trim()) ? 'India' : undefined);
+}
+
+function dialCode(p: Profile): string | undefined {
+  const phone = v(p.identity.phone)?.replace(/[\s-]/g, '');
+  const own = phone?.match(/^\+(\d{1,3}?)(\d{10})$/)?.[1];
+  if (own) return `+${own}`;
+  return countryOf(p) === 'India' && phone && /^0?[6-9]\d{9}$/.test(phone) ? '+91' : undefined;
+}
+
+/** A profile link, or only its last part when the form asks for the username. */
+function link(url: string | undefined, label: string): string | undefined {
+  const full = v(url);
+  if (!full || !/\b(user\s*-?\s*(name|id)|handle)\b/i.test(label)) return full;
+  return full.replace(/[?#].*$/, '').replace(/\/+$/, '').split('/').pop() || full;
+}
+
 function round2(n: number): string {
   return String(Math.round(n * 100) / 100);
 }
@@ -152,6 +197,9 @@ const SCORE = /(percent|%|marks|score|cgpa|gpa|grade|aggregate)/i;
 const BOARD = /\bboard\b/i;
 const YEAR = /\b(year|passing|passed|completion)\b/i;
 
+/** One semester's score is not the overall one ("CGPA up to 6th semester" is). */
+const ONE_SEMESTER = /^(?!.*\b(up\s*to|till|until|overall|aggregate|cumulative)\b).*(\bsem(ester)?\s*-?\s*(\d|[ivx]+\b)|\b\d(st|nd|rd|th)\s*sem)/i;
+
 // ---------- specs ----------
 
 type SpecInput = Omit<FieldTypeSpec, 'group' | 'identity'>;
@@ -176,13 +224,16 @@ function spec(s: SpecInput): FieldTypeSpec {
 
 const none = () => undefined;
 
+/** Questions about leaving a job are the user's own story, not "why this role". */
+const LEAVING = /\b(leave|leaving|left|quit|resign\w*|switch\w*|chang(e|ing)|gap)\b/i;
+
 const SPECS: FieldTypeSpec[] = [
   // --- identity ---
   spec({
     type: 'full_name',
     answerType: 'fixed',
     labelPatterns: [
-      /^\s*(your\s+)?(full\s+)?name\s*$/i,
+      /^\s*(your\s+)?(full\s+|legal\s+)*name\s*$/i,
       /\bfull\s*name\b/i,
       /\b(candidate|applicant)('?s)?\s*name\b/i,
       /\bname\s*of\s*(the\s*)?(candidate|applicant)\b/i,
@@ -206,13 +257,14 @@ const SPECS: FieldTypeSpec[] = [
     type: 'email',
     answerType: 'fixed',
     labelPatterns: [/\be-?\s?mail\b/i],
+    exclude: [/\b(marketing|campaigns?|templates?|newsletters?|cold|writing|etiquette|updates|alerts)\b/i],
     fromProfile: (p) => v(p.identity.email),
   }),
   spec({
     type: 'phone',
     answerType: 'fixed',
     labelPatterns: [/\b(phone|mobile|cell|whatsapp)\b/i, /\bcontact\s*(no|number|#)/i],
-    exclude: [/\b(alternate|alternative|secondary|other|emergency)\b/i],
+    exclude: [/\b(alternate|alternative|secondary|other|emergency)\b/i, /\b(phone|mobile|device)\s*(type|model|os|brand)\b/i, /\b(country|dial(ling|ing)?|isd)\s*code\b(?!\s*\))/i, /\bextension\b/i, /\b(mobile|phone|cell)\s*(apps?|application|development|developer|testing|games?)\b/i],
     fromProfile: (p) => v(p.identity.phone),
   }),
   spec({
@@ -237,26 +289,51 @@ const SPECS: FieldTypeSpec[] = [
     type: 'address',
     answerType: 'fixed',
     labelPatterns: [/\baddress\b/i, /\bstreet\b/i],
-    exclude: [/e-?\s?mail/i, /\bip\b/i, /\burl\b/i, /\bweb/i],
+    exclude: [
+      /e-?\s?mail/i, /\bip\b/i, /\burl\b/i, /\bweb/i,
+      /\baddress\s+(an?|the|any|this|these|that|those|such|issues?|conflicts?|concerns?|challenges?|problems?)\b/i, // the verb
+      /\baddress\s*line\s*[2-9]\b/i,
+      /\b(city|town|state|pin\s*-?\s*code|district|country)\s*$/i, // "Permanent address – city"
+    ],
     fromProfile: (p) => v(p.identity.address),
   }),
   spec({
     type: 'city',
     answerType: 'fixed',
-    labelPatterns: [/^\s*(home\s*|your\s*)?city\s*$/i, /\bcity\s*\/\s*town\b/i, /\bcity\s*of\s*residence\b/i],
+    labelPatterns: [/\baddress\b\W*\bcity\s*$/i, /^\s*(home\s*|your\s*)?city\s*$/i, /\bcity\s*\/\s*town\b/i, /\bcity\s*of\s*residence\b/i],
     fromProfile: (p) => v(p.identity.city),
   }),
   spec({
     type: 'state',
     answerType: 'fixed',
-    labelPatterns: [/^\s*(home\s*|your\s*)?state\s*$/i, /\bstate\s*\/\s*(province|region|ut|union\s*territory)\b/i, /\b(home|residential)\s*state\b/i],
+    labelPatterns: [/\baddress\b\W*\bstate\s*$/i, /^\s*(home\s*|your\s*|current\s*)?state\s*$/i, /\bstate\s*\/\s*(province|region|ut|union\s*territory)\b/i, /\b(home|residential)\s*state\b/i],
     fromProfile: (p) => v(p.identity.state),
   }),
   spec({
     type: 'pincode',
     answerType: 'fixed',
     labelPatterns: [/\bpin\s*-?\s*code\b/i, /\bpostal\s*code\b/i, /\bzip(\s*code)?\b/i, /^\s*pin\s*$/i],
+    exclude: [/\bzip\s*(file|folder|archive)\b/i, /\.zip\b/i],
     fromProfile: (p) => v(p.identity.pincode),
+  }),
+  spec({
+    type: 'country',
+    answerType: 'fixed',
+    labelPatterns: [
+      /^\s*(your\s*)?(home\s*|current\s*)?country(\s*\/\s*region)?(\s*of\s*residence)?\s*$/i,
+      /\baddress\b\W*\bcountry\s*$/i,
+      /\bcountry\s*of\s*(current\s*)?residence\b/i,
+      /\b(which|what)\s*country\s*(do|are)\s*you\s*(currently\s*)?(live|liv|resid|based|located)/i,
+      /\bcountry\s*(where|in\s*which)\s*you\s*(currently\s*)?(live|reside)/i,
+    ],
+    fromProfile: countryOf,
+  }),
+  spec({
+    type: 'phone_country_code',
+    answerType: 'fixed',
+    labelPatterns: [/\b(country|dial(ling|ing)?|isd)\s*code\b/i],
+    exclude: [/\b(with|including|without)\b/i],
+    fromProfile: dialCode,
   }),
   spec({
     type: 'current_location',
@@ -264,7 +341,7 @@ const SPECS: FieldTypeSpec[] = [
     labelPatterns: [
       /\bcurrent\s*(location|city)\b/i,
       /\bwhere\s*(are\s*you|do\s*you)\s*(currently\s*)?(based|live|located|reside)/i,
-      /^\s*(your\s*)?location\s*(\(\s*city\s*\)\s*)?$/i,
+      /^\s*(what\s*is\s*)?(your\s*)?location\s*(\(\s*city\s*\)\s*)?\W*$/i,
     ],
     fromProfile: (p) => v(p.identity.city),
   }),
@@ -272,18 +349,20 @@ const SPECS: FieldTypeSpec[] = [
     type: 'linkedin',
     answerType: 'fixed',
     labelPatterns: [/linked\s*-?\s*in/i],
-    fromProfile: (p) => v(p.identity.linkedin),
+    fromProfile: (p, f) => link(p.identity.linkedin, f.label),
   }),
   spec({
     type: 'github',
     answerType: 'fixed',
     labelPatterns: [/\bgit\s*hub\b/i],
-    fromProfile: (p) => v(p.identity.github),
+    exclude: [/\b(repo(sitory)?|assignment|project|solution|submission|code\s*for|task)\b/i],
+    fromProfile: (p, f) => link(p.identity.github, f.label),
   }),
   spec({
     type: 'portfolio',
     answerType: 'fixed',
     labelPatterns: [/\bportfolio\b/i, /\bpersonal\s*(website|site|page)\b/i, /^\s*(your\s*)?(website|blog)(\s*url)?\s*$/i],
+    exclude: [/\bportfolio\s*(management|manager|company|companies|analysis)\b/i, /\b(piece|project)\b/i],
     fromProfile: (p) => v(p.identity.portfolio),
   }),
   spec({
@@ -306,19 +385,25 @@ const SPECS: FieldTypeSpec[] = [
     type: 'degree',
     answerType: 'fixed',
     labelPatterns: [/\bdegree\b/i, /\b(highest\s*)?qualification\b/i, /^\s*(highest\s*)?education\s*$/i],
-    fromProfile: (p) => v(edu(p, 'ug')?.degree),
+    exclude: [/\bto\s*what\s*degree\b/i, /\bdegree\s*(of|to\s*which)\b/i],
+    fromProfile: (p, f) => v(eduFor(p, f.label)?.degree),
   }),
   spec({
     type: 'branch',
     answerType: 'fixed',
-    labelPatterns: [/\bbranch\b/i, /\bspeciali[sz]ation\b/i, /\bmajor\b/i, /\bstream\b/i, /\bdiscipline\b/i, /\bfield\s*of\s*study\b/i],
-    fromProfile: (p) => v(edu(p, 'ug')?.branch),
+    labelPatterns: [/\bbranch\b/i, /\bspeciali[sz]ation\b/i, /^\W*(what\s*(is|was)\s*)?(your\s*)?((college|academic|degree|graduation)\s*)?major(s|\s*subject)?\W*(\(.*\))?\W*$/i, /\b(major|discipline)\s*(\/|of\s*study|subject)/i, /\bstream\s*(\W*$|\/|of\s*study)/i, /\b(academic|engineering|degree)\s*discipline\b/i, /^\s*discipline\s*$/i, /\bfield\s*of\s*study\b/i],
+    exclude: [/\bbranch\s*(name|code|address|manager|office)\b/i, /\bbank\b/i, /\blive\s*stream/i],
+    fromProfile: (p, f) => v(eduFor(p, f.label)?.branch),
   }),
   spec({
     type: 'college',
     answerType: 'fixed',
-    labelPatterns: [/\bcollege\b/i, /\buniversity\b/i, /\binstitut(e|ion)\b/i],
-    fromProfile: (p) => v(edu(p, 'ug')?.institution),
+    labelPatterns: [/\bcollege\b/i, /\buniversity\b/i, /\binstitut(e|ion)\b/i, /\bschool\s*name\b/i, /\bname\s*of\s*(the\s*|your\s*)?school\b/i],
+    exclude: [
+      /\b(roll|enrol\w*|registration|reg\.?|prn|usn)\b/i,
+      /\b(id|card|tier|city|state|location|website|marks?|percentage|year|club|clubs|event|events|activit\w*|achievement\w*|professor|teacher|project|festival|society|societies)\b/i,
+    ],
+    fromProfile: (p, f) => v(eduFor(p, f.label)?.institution),
   }),
   spec({
     type: 'graduation_year',
@@ -326,22 +411,30 @@ const SPECS: FieldTypeSpec[] = [
     labelPatterns: [
       /\b(graduation|passing|pass\s*-?\s*out|completion)\s*year\b/i,
       /\byear\s*of\s*(graduation|passing|completion)\b/i,
-      /\b(expected\s*)?graduation\s*(date|year)?\b/i,
-      /\bbatch\b/i,
+      /\bgraduation\s*(date|year|\()/i,
+      /^\s*(expected\s*)?graduation\s*$/i,
+      /\b(when|which\s*year|what\s*year)\b.*\bgraduat(e|ed|ing)\b/i,
+      /^\s*(your\s*|passing\s*|graduat\w*\s*)*batch\s*(year|of|\W*$|\()/i,
     ],
-    fromProfile: (p) => v(edu(p, 'ug')?.endYear),
+    fromProfile: (p, f) => v(eduFor(p, f.label)?.endYear),
   }),
   spec({
     type: 'ug_cgpa',
     answerType: 'fixed',
     labelPatterns: [/\b(c?gpa|cpi|sgpa)\b/i],
-    fromProfile: (p, f) => scoreFor(edu(p, 'ug'), labelText(f)),
+    exclude: [ONE_SEMESTER],
+    fromProfile: (p, f) => scoreFor(eduFor(p, f.label), labelText(f)),
   }),
   spec({
     type: 'ug_percentage',
     answerType: 'fixed',
-    labelPatterns: [/\b(percentage|aggregate)\b/i, /(graduation|degree|\bug\b|b\.?\s*tech|bachelor).*(%|marks|percent)/i],
-    fromProfile: (p, f) => scoreFor(edu(p, 'ug'), labelText(f)),
+    labelPatterns: [
+      /^\s*(your\s*|overall\s*|academic\s*|aggregate\s*)*(percentage|aggregate)\s*(marks|obtained|scored|score|\(|%|\W*$)/i,
+      /(graduation|degree|\bug\b|\bpg\b|diploma|b\.?\s*tech|m\.?\s*tech|bachelor|master|college|university|academic).*(%|marks|percent|aggregate)/i,
+      /\b(percentage|aggregate)\b.*(graduation|degree|\bug\b|\bpg\b|diploma|b\.?\s*tech|m\.?\s*tech|bachelor|master|college|university)/i,
+    ],
+    exclude: [ONE_SEMESTER, /\bpercentage\s*of\s*(?!marks)/i],
+    fromProfile: (p, f) => scoreFor(eduFor(p, f.label), labelText(f)),
   }),
   spec({
     type: 'class10_score',
@@ -406,7 +499,7 @@ const SPECS: FieldTypeSpec[] = [
     labelPatterns: [
       /\b(expected|desired)\s*(annual\s*)?(ctc|salary|package|compensation|pay)\b/i,
       /\bectc\b/i,
-      /\bsalary\s*expectations?\b/i,
+      /\b(salary|compensation|pay|ctc)\s*(expectations?|requirements?)\b/i,
       /\bexpected\b.*\blpa\b/i,
     ],
     fromProfile: (p) => v(p.screeningDefaults.expectedCtcLpa),
@@ -451,6 +544,7 @@ const SPECS: FieldTypeSpec[] = [
       /\bhow\s*many\s*months\b.*\b(intern|available)/i,
       /\bhow\s*long\b.*\bintern/i,
     ],
+    exclude: [/\b(last|previous|past|prior|earlier|project|course|call|contract|batch)\b/i],
     fromProfile: (p) => v(p.screeningDefaults.internshipDurationMonths),
   }),
   spec({
@@ -462,6 +556,8 @@ const SPECS: FieldTypeSpec[] = [
       /^\s*(years\s*of\s*)?experience\s*(\(.*\))?\s*$/i,
       /^\s*(how\s*many\s*)?years\s*of\s*(work\s*|professional\s*)?experience\s*(do\s*you\s*have)?\s*\??\s*$/i,
     ],
+    // "Total experience in product management" is about one area, not the total.
+    exclude: [/\bexperience\s*(\(.*\)\s*)?(in|with|of|as|using|on)\s+(?!(\(|total|numbers?|years?|yrs?|months?)\b)/i, /\brelevant\b/i],
     fromProfile: (p, f) => {
       const m = p.screeningDefaults.totalExperienceMonths;
       if (/\bmonths?\b/i.test(labelText(f))) return String(m);
@@ -494,7 +590,9 @@ const SPECS: FieldTypeSpec[] = [
     fromProfile: (p, f) => {
       const s = p.screeningDefaults;
       const text = labelText(f).toLowerCase();
-      if (s.preferredCities.some((c) => c && text.includes(c.toLowerCase()))) return 'Yes';
+      const asked = placesIn(text); // "Bangalore" is Bengaluru
+      const mine = placesIn(s.preferredCities.join(', '));
+      if (s.preferredCities.some((c) => c && text.includes(c.toLowerCase())) || asked.some((c) => mine.includes(c))) return 'Yes';
       return yesNo(s.willingToRelocate);
     },
   }),
@@ -508,6 +606,7 @@ const SPECS: FieldTypeSpec[] = [
     type: 'work_mode',
     answerType: 'semi_fixed',
     labelPatterns: [/\bwork\s*(mode|arrangement|setup)\b/i, /\bwork\s*from\s*(home|office)\b/i, /\b(wfh|wfo)\b/i, /\b(remote|hybrid|on-?site|in-?office)\b/i],
+    exclude: [/\b(interviews?|laptop|internet|experience|worked|teams?|tools?|clients?)\b/i],
     fromProfile: (p) => (p.screeningDefaults.workModes.length ? p.screeningDefaults.workModes.join(', ') : undefined),
   }),
 
@@ -527,21 +626,22 @@ const SPECS: FieldTypeSpec[] = [
   spec({
     type: 'how_heard',
     answerType: 'fixed',
-    labelPatterns: [/\bhow\s*did\s*you\s*(hear|find|come\s*to\s*know|learn)\b/i, /\bhow\s*you\s*(heard|found)\b/i, /\bwhere\s*did\s*you\s*(hear|find)\b/i, /\breferral\s*source\b/i, /^\s*source\s*$/i],
+    labelPatterns: [/\bhow\s*did\s*you\s*(hear|find|come\s*to\s*know|learn)\b/i, /\bhow\s*you\s*(heard|found)\b/i, /\bhow\s*did\s*you\s*(get\s*to\s*know|come\s*across|discover)\b/i, /\bwhere\s*did\s*you\s*(hear|find)\b/i, /\breferral\s*source\b/i, /^\s*source\s*$/i],
     fromProfile: none, // learned from the answer bank
   }),
   spec({
     type: 'languages',
     answerType: 'fixed',
     labelPatterns: [/\blanguages?\b/i],
-    exclude: [/\bprogramming\b/i, /\bcoding\b/i],
+    exclude: [/\bprogramming\b/i, /\bcoding\b/i, /\b(rate|rating|level|fluen\w*|proficiency|how\s*(well|good))\b/i],
     fromProfile: (p) => (p.languages?.length ? p.languages.join(', ') : undefined),
   }),
   spec({
     type: 'skills',
     answerType: 'semi_fixed',
     labelPatterns: [/\bskills?\b/i, /\btech(nical)?\s*stack\b/i, /\btechnologies\b/i, /\bprogramming\s*languages?\b/i],
-    exclude: [/\bdescribe\b/i, /\bhow\b/i, /\bwhy\b/i],
+    exclude: [/\b(describe|how|why|rate|rating|level|scale|out\s*of|want|wish|learn|develop|improve|lack\w*|missing|challeng\w*|project)\b/i],
+    kinds: ['text', 'textarea', 'select', 'combobox', 'checkbox', 'radio'],
     fromProfile: (p) => (p.skills.length ? p.skills.map((s) => s.name).join(', ') : undefined),
   }),
   spec({
@@ -558,8 +658,9 @@ const SPECS: FieldTypeSpec[] = [
     labelPatterns: [
       /\bwhy\b.*\b(role|position|internship|job|opening|opportunity)\b/i,
       /\bwhy\s*should\s*(we|you\s*be)\s*hire/i,
-      /\bwhat\s*makes\s*you\s*(a\s*)?(good|great|suitable|right|strong)\s*(fit|candidate)\b/i,
+      /\bwhat\s*makes\s*you\s*(an?\s*|the\s*)?(good|great|suitable|right|strong|ideal|best)\s*(fit|candidate)\b/i,
     ],
+    exclude: [LEAVING],
     fromProfile: none,
   }),
   spec({
@@ -571,6 +672,7 @@ const SPECS: FieldTypeSpec[] = [
       /\bwhy\s*(this\s*company|us)\b/i,
       /\bwhat\s*(excites|interests|attracts)\s*you\s*about\b/i,
     ],
+    exclude: [LEAVING],
     fromProfile: none,
   }),
   spec({
@@ -583,12 +685,13 @@ const SPECS: FieldTypeSpec[] = [
       /\bcover\s*letter\b/i,
       /\b(professional\s*)?summary\b/i,
     ],
+    exclude: [/\bsummary\s*of\b.*\b(project|work|thesis|paper)\b/i],
     fromProfile: none,
   }),
   spec({
     type: 'project_description',
     answerType: 'open',
-    labelPatterns: [/\b(describe|tell\s*us\s*about|explain)\b.*\bproject\b/i, /\bproject\s*(description|details)\b/i],
+    labelPatterns: [/\b(describe|tell\s*us\s*about|explain)\b.*\bproject\b/i, /\bproject\s*(description|details)\b/i, /\b(summary|overview)\s*of\b.*\bproject\b/i],
     fromProfile: none,
   }),
   spec({ type: 'other_open', answerType: 'open', labelPatterns: [], fromProfile: none }),
@@ -618,6 +721,8 @@ export const CLASSIFY_ORDER: FieldType[] = [
   'dob',
   'gender',
   'pincode',
+  'phone_country_code',
+  'country',
   'first_name',
   'last_name',
   'why_role',
@@ -687,7 +792,29 @@ export function normalizeLabel(label: string): string {
 const LEGAL_QUESTION =
   /\b(sponsor(ship|ed|ing)?|visas?|work\s*(permit|authori[sz]ation)|(legally\s*)?(authori[sz]ed|eligible|entitled)\s*to\s*work|right\s*to\s*work|non-?\s?compete|(employment|post-?\s?employment)\s*(agreements?|restrictions?))\b/i;
 
+/** Someone else's details: a referee's phone number is not the user's. */
+const OTHER_PERSON =
+  /\b(father|mother|parent|guardian|spouse|husband|wife|sibling|emergency|next\s+of\s+kin|referr?er|referee|references?|manager|supervisor|recruiter|hr|mentor|professor|principal|friend|colleague|nominee|relative)('?s)?\b/i;
+/** An organisation's details: "Company address", "College city". */
+const ORG_DETAIL = /\b(college|university|institut(e|ion)|school|company|employer|office|organi[sz]ation|business)('?s)?\s*(e-?\s?mail|phone|contact|address|city|state|pin|country|location|website)\b/i;
+
+/** A question that wants prose. Facts from the profile never answer it, however well a word in it matches. */
+const WRITING =
+  /^\W*((please|briefly|kindly|in\s+brief)\W+)*(why|describe|explain|elaborate|tell\s+(us|me)\s+(a\s+(bit|little)\s+)?(about|how|why|what)|share\s+(an?|one|your\s+(experience|thoughts|views|approach|story))|how\s+(would|have|did|does|were|will)\s|how\s+do\s+(?!you\s+identify)|what\s+(was|were|is|are)\s+(an?|the\s+(most(?!\s+recent)|best\s+(?!number|time)|biggest|hardest|toughest|difference)|one|some|your\s+(biggest|greatest|most|toughest|proudest|favou?rite|role|contribution|approach))\s|what\s+(makes|motivate[sd]?|excites|interests|inspires|would|challenges?|did|do\s+you\s+(like|think|know|want|enjoy))\b|which\s+project|give\s+(us\s+)?an?\s|walk\s+(us|me)|write\s+(an?|about)\s)/i;
+
+export function asksForWriting(field: FieldContext): boolean {
+  const text = ruleText({ label: field.label });
+  return WRITING.test(text) || (field.kind === 'textarea' && /\bwhy\b/i.test(text));
+}
+
+const UPLOAD_TYPES = new Set<FieldType>(['resume_upload', 'cover_letter_upload']);
+/** Types that may answer a question phrased like one that wants prose ("How did you hear about us?"). */
+const WRITING_OK = new Set<FieldType>(['how_heard', 'consent_checkbox', 'available_from']);
+
 function matchesSpec(s: FieldTypeSpec, text: string, field: FieldContext): boolean {
+  if (field.kind === 'file' && !UPLOAD_TYPES.has(s.type)) return false;
+  if (s.identity && !UPLOAD_TYPES.has(s.type) && (OTHER_PERSON.test(text) || ORG_DETAIL.test(text))) return false;
+  if (s.group !== 'open' && !WRITING_OK.has(s.type) && asksForWriting(field)) return false;
   if (s.kinds && field.kind && !s.kinds.includes(field.kind)) return false;
   // Identity values are text; a checkbox or radio that mentions "email" is never the email field.
   if (s.identity && s.type !== 'gender' && (field.kind === 'checkbox' || field.kind === 'radio')) return false;
@@ -698,6 +825,14 @@ function matchesSpec(s: FieldTypeSpec, text: string, field: FieldContext): boole
 }
 
 const YES_NO_OPTION = /^(yes|no|y|n|true|false)$/i;
+
+function isYesNoQuestion(field: FieldContext): boolean {
+  const opts = field.options?.map((o) => o.trim()).filter(Boolean) ?? [];
+  return opts.length >= 2 && opts.length <= 3 && opts.every((o) => YES_NO_OPTION.test(o) || /^(maybe|not\s*sure)$/i.test(o));
+}
+
+/** Types whose value is itself a yes or no, plus the ones that never fill by rule. */
+const YES_NO_TYPES = new Set<FieldType>(['immediate_joiner', 'willing_to_relocate', 'relocate_to_city', 'consent_checkbox', 'gender']);
 
 /**
  * Rule classification (section 8.2 step 1). Returns undefined when no rule matches; the caller
@@ -710,13 +845,13 @@ export function classifyField(field: FieldContext): FieldType | undefined {
     if (!text) continue;
     for (const type of CLASSIFY_ORDER) {
       if (type !== 'consent_checkbox' && LEGAL_QUESTION.test(text)) break;
-      if (matchesSpec(FIELD_TYPE_SPECS[type], text, field)) return type;
+      if (!matchesSpec(FIELD_TYPE_SPECS[type], text, field)) continue;
+      // "Is your CGPA above 7?" mentions a fact but asks yes or no: see lib/yesNo.ts.
+      return isYesNoQuestion(field) && !YES_NO_TYPES.has(type) ? 'yes_no_generic' : type;
     }
   }
-  const opts = field.options?.map((o) => o.trim()).filter(Boolean) ?? [];
-  if (opts.length >= 2 && opts.length <= 3 && opts.every((o) => YES_NO_OPTION.test(o) || /^(maybe|not\s*sure)$/i.test(o))) {
-    return 'yes_no_generic';
-  }
+  if (field.kind === 'textarea' && asksForWriting(field)) return 'other_open';
+  if (isYesNoQuestion(field)) return 'yes_no_generic';
   return undefined;
 }
 

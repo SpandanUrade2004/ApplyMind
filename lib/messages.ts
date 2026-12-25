@@ -52,13 +52,15 @@ export type EditResult = { ok: true; value: string } | { ok: false; error: strin
  */
 export interface ContentApi {
   fill: () => Promise<FrameFillResult>;
-  revert: () => Promise<number>;
+  revert: () => Promise<{ reverted: number; stuck: string[] }>;
   /** Latest tracked values not yet saved; marks them saved. */
   snapshot: () => CapturedField[];
   report: () => PageReport & { url: string };
   /** The JD and job names on this frame's page (for Pin JD). */
   readJd: () => { url: string; jd?: { text: string; source: 'site' | 'jsonld' | 'heuristic' }; job: { company?: string; role?: string } };
   edit: (fieldId: string, action: EditAction, value?: string) => Promise<EditResult>;
+  /** Scrolls to a field and focuses it. False when it is not in this frame. */
+  locate: (fieldId: string) => boolean;
 }
 
 /** Per-tab fill state kept in chrome.storage.session under `fill:<tabId>`. */
@@ -79,7 +81,7 @@ export interface MessageMap {
   testConnection: { req: Record<string, never>; res: TestConnectionResult };
   openDashboard: { req: Record<string, never>; res: { ok: true } };
   fillTab: { req: { tabId?: number }; res: { ok: true; counts: FillCounts; aiNote?: string } | Fail };
-  revertTab: { req: { tabId?: number }; res: { ok: true; reverted: number } | Fail };
+  revertTab: { req: { tabId?: number }; /** `stuck`: questions whose site did not let the value be removed. */ res: { ok: true; reverted: number; stuck: string[] } | Fail };
   /** Step 1: rules only (fast, local). */
   matchFields: { req: { fields: ScannedField[]; url: string; jd?: string }; res: { ok: true; decisions: FillDecision[] } | Fail };
   /** Steps 2–4: answer bank (local embeddings + guard), then one batched AI call for what is still open. */
@@ -118,6 +120,15 @@ export interface MessageMap {
   /** Side panel's "Mark as applied", for sites whose submit button is not recognised. */
   logApplicationTab: { req: { tabId?: number }; res: { ok: true; company: string; role: string } | Fail };
   editField: { req: { tabId: number; fieldId: string; action: EditAction; value?: string }; res: EditResult };
+  /** Side panel: show this field on the page. */
+  locateField: { req: { tabId: number; fieldId: string }; res: { ok: true } | Fail };
+  /**
+   * Content script: should Assist mode watch this page? Yes after a Fill, and on the next page of the same form;
+   * never on a page where the user has not used Fill.
+   */
+  assistStatus: { req: { url: string; afterFill: boolean }; res: { ok: true; active: boolean } };
+  /** Content script: fields filled from the Assist chip, added to the tab's results and metrics. */
+  assistFilled: { req: { result: Extract<FrameFillResult, { ok: true }> }; res: { ok: true } | Fail };
   // → offscreen document (section 10)
   embed: { req: { texts: string[] }; res: { ok: true; vectors: number[][] } | Fail };
 }
@@ -148,3 +159,8 @@ export const fillStateKey = (tabId: number) => `fill:${tabId}`;
 export const applyKey = (tabId: number) => `apply:${tabId}`;
 export type { ApplySession };
 export const stageKey = (tabId: number) => `stage:${tabId}`;
+
+export function revertMessage(res: { reverted: number; stuck: string[] }): string {
+  const done = `Reverted ${res.reverted} field${res.reverted === 1 ? '' : 's'}.`;
+  return res.stuck.length ? `${done} This site does not let these be emptied, so change them yourself: ${res.stuck.join(', ')}.` : done;
+}

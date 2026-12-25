@@ -2,7 +2,8 @@
 // Never submits anything: no form.submit(), no clicks on buttons other than the field widgets themselves.
 import { clearCombo, pickCombo, pickTypeahead } from './combo';
 import type { FillStatus } from './matcher';
-import { currentValueOf, type FieldHandle } from './scanner';
+import { currentValueOf, isAriaOn, type FieldHandle } from './scanner';
+import { splitChoices } from './utils';
 
 export const STATUS_COLORS: Record<FillStatus, string> = {
   filled: '#16a34a',
@@ -13,12 +14,15 @@ export const STATUS_COLORS: Record<FillStatus, string> = {
 
 const STATUS_ATTR = 'data-applymind-status';
 
-type Restore = () => Promise<void> | void;
+/** Resolves to false when the site does not let the field go back to how it was. */
+type Restore = () => Promise<void | boolean> | void;
 
 interface Prior {
   restoreValue?: Restore;
   style: { outline: string; outlineOffset: string; title: string | null };
   container: HTMLElement;
+  el: HTMLElement;
+  label: string;
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -82,12 +86,19 @@ function setEditableText(el: HTMLElement, text: string): void {
   fire(el, 'change', 'blur');
 }
 
-function isAriaOn(el: HTMLElement): boolean {
-  return el.getAttribute('aria-checked') === 'true' || el.getAttribute('aria-selected') === 'true';
+/** Frameworks update the page just after a click: give a widget a moment before calling it dead. */
+async function settles(done: () => boolean): Promise<boolean> {
+  for (let t = 0; t < 300; t += 25) {
+    if (done()) return true;
+    await wait(25);
+  }
+  return done();
 }
 
 /** Google Forms puts a "Clear selection" button in the question when a choice is picked. */
 function clearAriaRadio(h: FieldHandle): void {
+  const pressed = h.choices?.find((c) => c.el.getAttribute('aria-pressed') === 'true');
+  if (pressed) return realClick(pressed.el); // a toggle button switches itself off
   const q = h.el.closest('[role="listitem"]') ?? h.container.parentElement;
   const btn = Array.from(q?.querySelectorAll<HTMLElement>('[role="button"], button') ?? []).find((b) =>
     /clear\s*selection/i.test(b.textContent ?? ''),
@@ -119,13 +130,16 @@ export class Filler {
 
   private remember(h: FieldHandle, restoreValue?: Restore): void {
     const existing = this.priors.get(h.fieldId);
-    if (existing) {
+    // The page drew this question again with a new element: what we knew about the old one is gone with it.
+    if (existing && (existing.el === h.el || existing.el.isConnected)) {
       if (restoreValue && !existing.restoreValue) existing.restoreValue = restoreValue;
       return;
     }
     this.priors.set(h.fieldId, {
       restoreValue,
       container: h.container,
+      el: h.el,
+      label: h.label ?? '',
       style: { outline: h.container.style.outline, outlineOffset: h.container.style.outlineOffset, title: h.container.getAttribute('title') },
     });
   }
@@ -137,10 +151,11 @@ export class Filler {
       const input = el as HTMLInputElement;
       const was = currentValueOf(h);
       return async () => {
-        if (currentValueOf(h) === was) return;
+        if (currentValueOf(h) === was) return true;
         if (was && h.combo === 'menu') await pickCombo(input, was);
         else if (was) await pickTypeahead(input, was, h.suggestions);
         else await clearCombo(input);
+        return settles(() => currentValueOf(h) === was); // some lists cannot be emptied once something is picked
       };
     }
     if (h.kind === 'radio' && !h.aria) {
@@ -156,12 +171,13 @@ export class Filler {
     }
     if (h.kind === 'radio' && h.aria) {
       const was = h.choices?.find((c) => isAriaOn(c.el));
-      return () => {
+      return async () => {
         if (was) {
           if (!isAriaOn(was.el)) realClick(was.el);
         } else if (h.choices?.some((c) => isAriaOn(c.el))) {
           clearAriaRadio(h);
         }
+        await settles(() => currentValueOf(h) === (was?.text ?? '')); // "Reverted" must be true when we say it
       };
     }
     if (h.kind === 'checkbox') {
@@ -229,24 +245,24 @@ export class Filler {
           if (!choice) return { ok: false, error: `Option "${value}" not found` };
           if (h.aria) {
             if (!isAriaOn(choice.el)) realClick(choice.el);
-            if (!isAriaOn(choice.el)) return { ok: false, error: 'The widget did not respond — pick this yourself' };
+            if (!(await settles(() => isAriaOn(choice.el)))) return { ok: false, error: 'The widget did not respond — pick this yourself' };
           } else if (!(choice.el as HTMLInputElement).checked) choice.el.click();
           return { ok: true };
         }
         case 'checkbox': {
           if (h.multi) {
-            const wanted = new Set(value.split(/\s*,\s*/));
+            const wanted = splitChoices(value, (h.choices ?? []).map((c) => c.text));
             for (const c of h.choices ?? []) {
               const on = () => (h.aria ? isAriaOn(c.el) : (c.el as HTMLInputElement).checked);
               if (on() !== wanted.has(c.text)) (h.aria ? realClick(c.el) : c.el.click());
-              if (on() !== wanted.has(c.text)) return { ok: false, error: 'The widget did not respond — pick this yourself' };
+              if (!(await settles(() => on() === wanted.has(c.text)))) return { ok: false, error: 'The widget did not respond — pick this yourself' };
             }
             return { ok: true };
           }
           const want = value === 'true';
           const on = () => (h.aria ? isAriaOn(el) : (el as HTMLInputElement).checked);
           if (on() !== want) (h.aria ? realClick(el) : el.click());
-          return on() === want ? { ok: true } : { ok: false, error: 'The widget did not respond — pick this yourself' };
+          return (await settles(() => on() === want)) ? { ok: true } : { ok: false, error: 'The widget did not respond — pick this yourself' };
         }
         case 'combobox':
           if (h.aria) return (await pickAriaOption(h, value)) ? { ok: true } : { ok: false, error: `Option "${value}" not found` };
@@ -283,9 +299,10 @@ export class Filler {
     c.setAttribute(STATUS_ATTR, status);
   }
 
-  private async restore(p: Prior): Promise<void> {
+  private async restore(p: Prior): Promise<boolean> {
+    let restored = true;
     try {
-      await p.restoreValue?.();
+      restored = (await p.restoreValue?.()) !== false;
     } catch {
       // keep going: one broken widget must not block the rest
     }
@@ -294,6 +311,7 @@ export class Filler {
     if (p.style.title === null) p.container.removeAttribute('title');
     else p.container.setAttribute('title', p.style.title);
     p.container.removeAttribute(STATUS_ATTR);
+    return restored;
   }
 
   /** Restores one field (value and outline) to how it was before ApplyMind touched it. */
@@ -305,12 +323,12 @@ export class Filler {
     return true;
   }
 
-  /** Restores every field and outline touched since the last revert. Returns how many fields were restored. */
-  async revertAll(): Promise<number> {
+  /** Restores every field and outline touched since the last revert. `stuck`: questions whose site kept the value. */
+  async revertAll(): Promise<{ reverted: number; stuck: string[] }> {
     const entries = [...this.priors.values()].reverse();
-    for (const p of entries) await this.restore(p);
-    const n = entries.length;
+    const stuck: string[] = [];
+    for (const p of entries) if (!(await this.restore(p))) stuck.push(p.label);
     this.priors.clear();
-    return n;
+    return { reverted: entries.length - stuck.length, stuck };
   }
 }

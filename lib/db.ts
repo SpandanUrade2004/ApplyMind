@@ -1,6 +1,7 @@
 // Dexie schema (section 6). Shared by background, side panel and dashboard (same extension origin).
 import Dexie, { type EntityTable } from 'dexie';
 import { DB_NAME } from './constants';
+import { isSecretLabel } from './secrets';
 import type { Answer, Application, PinnedJd, Profile, RequestLogEntry, ResumeVersion } from './types';
 
 export class ApplyMindDB extends Dexie {
@@ -21,6 +22,10 @@ export class ApplyMindDB extends Dexie {
       requestLog: 'id, timestamp, task',
       pinnedJd: 'id',
     });
+    // Up to v1.0.0 a password or one-time code typed on a job site could be saved as an answer. Remove them.
+    this.version(2).upgrade((tx) =>
+      tx.table<Answer>('answers').filter((a) => isSecretLabel(a.question)).delete(),
+    );
   }
 }
 

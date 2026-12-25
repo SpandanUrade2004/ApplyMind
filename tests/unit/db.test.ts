@@ -8,7 +8,7 @@ describe('Dexie schema', () => {
   it('has the six tables from the spec', () => {
     const d = new ApplyMindDB('test-tables');
     expect(d.tables.map((t) => t.name).sort()).toEqual([...TABLE_NAMES].sort());
-    expect(d.verno).toBe(1);
+    expect(d.verno).toBe(2);
   });
 
   it('round-trips the profile row', async () => {

@@ -1,0 +1,60 @@
+<!doctype html>
+<!--
+  SYNTHETIC fixture: hand-written to copy the shape of an Ashby application form (jobs.ashbyhq.com/<company>/<id>/application),
+  checked against live forms on 2026-12-25. The script imitates its toggle buttons (state changes just after the click, a
+  second click switches off) and its city search. Not a saved real page.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AI Engineer @ Acme Labs</title>
+  </head>
+  <body>
+    <h1 class="_title_x ashby-job-posting-heading">AI Engineer</h1>
+    <div class="_tabs_x"><span>Overview</span><span>Application</span></div>
+    <div class="ashby-application-form-autofill-pane"><input type="file" id="autofill" /></div>
+    <div class="ashby-application-form-container">
+      <div class="ashby-application-form-field-entry" data-field-path="_systemfield_name"><label class="_heading_x _required_x ashby-application-form-question-title" for="_systemfield_name">Name</label><div><input placeholder="Type here..." id="_systemfield_name" type="text" required /></div></div>
+      <div class="ashby-application-form-field-entry" data-field-path="_systemfield_email"><label class="_heading_x _required_x ashby-application-form-question-title" for="_systemfield_email">Email</label><div><input placeholder="hello@example.com..." id="_systemfield_email" type="email" required /></div></div>
+      <div class="ashby-application-form-field-entry" data-field-path="loc"><label class="_heading_x _required_x ashby-application-form-question-title" for="loc">Location</label><div class="_inputContainer_x"><input class="ashby-application-form-input-autocomplete" id="city" placeholder="Start typing..." aria-autocomplete="list" aria-expanded="false" aria-haspopup="listbox" role="combobox" /><button type="button"></button></div></div>
+      <div class="ashby-application-form-field-entry" data-field-path="start"><label class="_heading_x ashby-application-form-question-title" for="start">When can you start a new role?</label><div class="react-datepicker-wrapper"><input type="text" id="start-box" placeholder="Pick date..." class="ashby-application-form-input-date" /></div></div>
+      <div class="ashby-application-form-field-entry" data-field-path="office"><label class="_heading_x _required_x ashby-application-form-question-title" for="office">Are you comfortable with a hybrid work setup?</label><div role="group" class="ashby-application-form-input-yesno" id="office"><button type="button" aria-pressed="false" data-option="yes">Yes</button><button type="button" aria-pressed="false" data-option="no">No</button><input type="checkbox" tabindex="-1" name="office" /></div></div>
+      <div class="ashby-application-form-field-entry" data-field-path="visa"><label class="_heading_x _required_x ashby-application-form-question-title" for="visa">Will you now or in the future require sponsorship?</label><div role="group" class="ashby-application-form-input-yesno" id="visa"><button type="button" aria-pressed="false" data-option="yes">Yes</button><button type="button" aria-pressed="false" data-option="no">No</button><input type="checkbox" tabindex="-1" name="visa" /></div></div>
+      <div class="ashby-application-form-field-entry" data-field-path="pct"><label class="_heading_x ashby-application-form-question-title" for="pct">What percentage of time do you generally enjoy spending coding?</label><div><input placeholder="Type here..." id="pct" type="text" /></div></div>
+      <div data-field-path="domain"><fieldset class="ashby-application-form-input-radio-group"><label class="_heading_x ashby-application-form-question-title" for="domain">What technical domain do you prefer?</label>
+        <div><input type="radio" id="d0" name="domain" /><label for="d0">Full Stack</label></div>
+        <div><input type="radio" id="d1" name="domain" /><label for="d1">AI / ML</label></div></fieldset></div>
+      <div class="ashby-application-form-field-entry" data-field-path="more"><label class="_heading_x ashby-application-form-question-title" for="more">Additional Information</label><div class="ashby-application-form-question-description"><p>Anything else you want us to know.</p></div><textarea id="more" placeholder="Type here..."></textarea></div>
+    </div>
+    <button type="button" class="ashby-application-form-submit-button" onclick="window.__submitted = true">Submit Application</button>
+    <script>
+      for (const group of document.querySelectorAll('[role="group"]')) {
+        group.addEventListener('click', (e) => {
+          const b = e.target.closest('button');
+          if (!b) return;
+          const on = b.getAttribute('aria-pressed') !== 'true';
+          setTimeout(() => group.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b && on))), 40);
+        });
+      }
+      const city = document.querySelector('#city');
+      const close = () => { document.querySelector('#city-list')?.remove(); city.setAttribute('aria-expanded', 'false'); city.removeAttribute('aria-controls'); };
+      city.addEventListener('input', () => {
+        close();
+        if (!city.value) return;
+        const list = document.createElement('div');
+        list.id = 'city-list';
+        list.setAttribute('role', 'listbox');
+        for (const c of ['Pune, Maharashtra, India', 'Mumbai, Maharashtra, India'].filter((c) => c.toLowerCase().startsWith(city.value.toLowerCase()))) {
+          const o = document.createElement('div');
+          o.setAttribute('role', 'option');
+          o.textContent = c;
+          o.addEventListener('mousedown', () => { city.value = c; close(); });
+          list.append(o);
+        }
+        document.body.append(list);
+        city.setAttribute('aria-controls', 'city-list');
+        city.setAttribute('aria-expanded', 'true');
+      });
+    </script>
+  </body>
+</html>

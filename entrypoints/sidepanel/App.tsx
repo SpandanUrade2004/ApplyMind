@@ -11,7 +11,7 @@ import { findDuplicate } from '@/lib/applications';
 import { APP_NAME } from '@/lib/constants';
 import { db } from '@/lib/db';
 import { summarizeCounts as summary, type FillStatus } from '@/lib/matcher';
-import { fillStateKey, sendMessage, stageKey, type PinResult, type EditAction, type FillReportItem, type TabFillState } from '@/lib/messages';
+import { fillStateKey, revertMessage, sendMessage, stageKey, type PinResult, type EditAction, type FillReportItem, type TabFillState } from '@/lib/messages';
 import { getSettings, saveSettings } from '@/lib/settings';
 import { JdCard } from './JdCard';
 import { TailorCard } from './TailorCard';
@@ -75,7 +75,14 @@ export default function App() {
     if (!tab) return;
     const key = stageKey(tab.id);
     const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string) => {
-      if (area !== 'session' || !(key in changes)) return;
+      if (area !== 'session') return;
+      // Fills started elsewhere (popup, shortcut, the Assist chip) show up here too.
+      const filled = changes[fillStateKey(tab.id)]?.newValue as TabFillState | undefined;
+      if (filled && !busy) {
+        setState(filled);
+        setStage(`Done: ${summary(filled.counts)}`);
+      }
+      if (!(key in changes)) return;
       const v = changes[key]?.newValue;
       if (typeof v === 'string' && busy) setStage(v);
     };
@@ -111,7 +118,7 @@ export default function App() {
     const res = await sendMessage('revertTab', { tabId: tab.id });
     if (res.ok) {
       setState(null);
-      setInfo(null);
+      setInfo(res.stuck.length ? revertMessage(res) : null);
       setStage(`Reverted ${res.reverted} fields`);
     } else setError(res.error);
   }
@@ -152,6 +159,23 @@ export default function App() {
     const res = await sendMessage('editField', { tabId: tab.id, fieldId: item.fieldId, action, ...(value !== undefined ? { value } : {}) });
     if (!res.ok) setError(res.error);
     else await loadTab();
+  }
+
+  async function locate(item: FillReportItem) {
+    if (!tab) return;
+    const res = await sendMessage('locateField', { tabId: tab.id, fieldId: item.fieldId });
+    if (!res.ok) setError(res.error);
+  }
+
+  /** Written answers are left out: each of those should be read before it is accepted. */
+  const acceptable = state?.items.filter((i) => i.status === 'suggested' && i.source !== 'ai' && (i.value?.length ?? 0) <= 80) ?? [];
+
+  async function acceptAll() {
+    if (!tab) return;
+    for (const i of acceptable) {
+      const res = await sendMessage('editField', { tabId: tab.id, fieldId: i.fieldId, action: 'accept' });
+      if (!res.ok) return setError(res.error);
+    }
   }
 
   async function toggleSite() {
@@ -240,10 +264,15 @@ export default function App() {
         <section key={g.status} className="flex flex-col gap-1.5">
           <h2 className="flex items-center gap-2 text-sm font-medium">
             {STATUS_LABEL[g.status]} <Badge>{g.items.length}</Badge>
+            {g.status === 'suggested' && acceptable.length > 1 ? (
+              <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void acceptAll()} title="Written AI answers are not included: read those one by one">
+                <Check /> Accept {acceptable.length} short answers
+              </Button>
+            ) : null}
           </h2>
           <ul className="flex flex-col gap-1.5">
             {g.items.map((item) => (
-              <FieldRow key={item.fieldId} item={item} onEdit={(a, v) => void edit(item, a, v)} />
+              <FieldRow key={item.fieldId} item={item} onEdit={(a, v) => void edit(item, a, v)} onLocate={() => void locate(item)} />
             ))}
           </ul>
         </section>
@@ -259,7 +288,7 @@ function sourceText(item: FillReportItem): string {
   return item.source === 'none' ? '' : `${item.source === 'ai' ? 'AI' : item.source}${conf}`;
 }
 
-function FieldRow({ item, onEdit }: { item: FillReportItem; onEdit: (action: EditAction, value?: string) => void }) {
+function FieldRow({ item, onEdit, onLocate }: { item: FillReportItem; onEdit: (action: EditAction, value?: string) => void; onLocate: () => void }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(item.value ?? '');
   const hasValue = item.value !== undefined && item.value !== '';
@@ -267,7 +296,9 @@ function FieldRow({ item, onEdit }: { item: FillReportItem; onEdit: (action: Edi
 
   return (
     <li className={cn('rounded-md border border-l-4 px-3 py-2 text-xs', STATUS_STYLE[item.status])}>
-      <div className="font-medium">{item.label || '(no label)'}</div>
+      <button type="button" className="text-left font-medium underline-offset-2 hover:underline" onClick={onLocate} title="Show on the page">
+        {item.label || '(no label)'}
+      </button>
       {editing ? (
         <div className="mt-1 flex flex-col gap-1">
           <Textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={draft.length > 80 ? 5 : 2} className="text-xs" />

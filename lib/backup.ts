@@ -1,4 +1,5 @@
 // Backup file: every table plus Settings, never an API key (section 6). Used to move or restore ApplyMind.
+import { isSecretLabel } from './secrets';
 import { z } from 'zod';
 import { TABLE_NAMES, type ApplyMindDB, type TableName } from './db';
 import {
@@ -95,6 +96,8 @@ export function parseBackup(text: string): { ok: true; backup: ParsedBackup } | 
         return [];
       }
       const ok = ROW_SCHEMAS[t].safeParse(row);
+      // Backups made with v1.0.0 may hold a typed password (see lib/db.ts): do not bring it back.
+      if (t === 'answers' && isSecretLabel((row as { question?: string }).question ?? '')) return [];
       if (ok.success) return [ok.data];
       skipped[t]++;
       return [];

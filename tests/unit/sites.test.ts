@@ -37,7 +37,7 @@ describe('Greenhouse', () => {
     const { scanned, by } = await load('greenhouse', GH);
     expect(scanned.fields.map((f) => f.label)).toEqual([
       'First Name', 'Last Name', 'Email', 'Phone', 'Location (City)', 'Resume/CV', 'Cover Letter',
-      'Are you willing to relocate?', 'What is your notice period?', 'Will you require sponsorship for a visa to remain in your current location?',
+      'Country', 'Are you willing to relocate?', 'What is your notice period?', 'Will you require sponsorship for a visa to remain in your current location?',
     ]);
     expect(by('What is your notice period?').field).toMatchObject({ kind: 'combobox', options: ['Immediate', '30 days', '60 days'] });
     expect(by('What is your notice period?').field.helperText).toBeUndefined();

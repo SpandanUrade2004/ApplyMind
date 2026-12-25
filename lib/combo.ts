@@ -83,12 +83,19 @@ export async function readComboOptions(input: HTMLInputElement): Promise<string[
   return [...new Set(options)];
 }
 
+/** A widget may show only part of the option it was given: Greenhouse's country box turns "India +91" into "+91". */
+function showsPick(shown: string, value: string, before: string): boolean {
+  if (shown === value) return true;
+  return shown !== '' && shown !== before && ` ${value} `.includes(` ${shown} `);
+}
+
 export async function pickCombo(input: HTMLInputElement, value: string): Promise<boolean> {
+  const before = comboValue(input);
   const option = (await open(input)).find((o) => text(o) === value);
   if (option) mouse(option);
   await wait(50);
   await close(input);
-  return comboValue(input) === value;
+  return showsPick(comboValue(input), value, before);
 }
 
 function type(input: HTMLInputElement, value: string): void {

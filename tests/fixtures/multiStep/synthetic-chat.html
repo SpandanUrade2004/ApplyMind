@@ -1,0 +1,25 @@
+<!doctype html>
+<!--
+  SYNTHETIC fixture for Assist mode: a form whose second step is a panel that asks one question at a time and re-uses the
+  same text box for each. Not a copy of any real site.
+-->
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Apply</title></head>
+  <body>
+    <form id="step1"><label for="email">Email</label><input id="email" type="email" /><button type="button" id="next">Next</button></form>
+    <div id="panel" style="display: none"><p id="question"></p><div><input id="answer" type="text" aria-labelledby="question" /></div><button type="button" id="save">Save</button></div>
+    <p id="thanks" hidden>Done</p>
+    <script>
+      const questions = ['What is your notice period?', 'Expected CTC (in LPA)', 'Which tool do you use to plan your day?'];
+      let i = 0;
+      const ask = () => { document.querySelector('#question').textContent = questions[i]; document.querySelector('#answer').value = ''; };
+      document.querySelector('#next').addEventListener('click', () => { document.querySelector('#panel').style.display = 'block'; ask(); });
+      document.querySelector('#save').addEventListener('click', () => {
+        i++;
+        if (i < questions.length) return ask();
+        document.querySelector('#panel').remove();
+        document.querySelector('#thanks').hidden = false;
+      });
+    </script>
+  </body>
+</html>
