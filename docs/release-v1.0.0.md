@@ -19,3 +19,4 @@ The first public release: a Chrome extension that fills job applications from yo
 - Forms that show one question at a time need a new Fill click for each step
 - Naukri, foundit and Workday have no special support yet
 - AI features need your own API key or a local model
+- The current AI prompts were tested on Groq (`openai/gpt-oss-120b`: 49 of 50 test cases). Other providers are supported but may give different results
