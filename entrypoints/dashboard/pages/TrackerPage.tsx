@@ -12,6 +12,7 @@ import { db } from '@/lib/db';
 import { formatDuration, mvpGate, MVP_APPLICATIONS, MVP_MEDIAN_SEC } from '@/lib/metrics';
 import { appStatusSchema } from '@/lib/schemas';
 import type { Application, AppStatus } from '@/lib/types';
+import { deleteApplication } from '@/lib/undo';
 import { cn } from '@/lib/utils';
 
 const STATUSES = appStatusSchema.options;
@@ -216,7 +217,7 @@ function Row({ app }: { app: Application }) {
           <a href={app.url} target="_blank" rel="noreferrer" aria-label="Open the form" className="inline-flex h-9 w-9 items-center justify-center rounded-md hover:bg-muted">
             <ExternalLink className="size-4" />
           </a>
-          <Button variant="ghost" size="icon" aria-label="Delete" onClick={() => void db.applications.delete(app.id)}>
+          <Button variant="ghost" size="icon" aria-label="Delete" onClick={() => void deleteApplication(app.id)}>
             <Trash2 />
           </Button>
         </td>

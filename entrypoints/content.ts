@@ -17,7 +17,7 @@ import {
   type FrameFillResult,
   type PageReport,
 } from '@/lib/messages';
-import { readJd, type PageJd } from '@/lib/jd';
+import { createJdReader, type PageJd } from '@/lib/jd';
 import { readJobInfo } from '@/lib/jobInfo';
 import type { FillDecision } from '@/lib/matcher';
 import { isApplyButton } from '@/lib/metrics';
@@ -41,12 +41,9 @@ let scannedForEdits = false;
 /** Identifies this page load, so metrics of multi-page forms and iframes add up without double counting. */
 const pageId = newId();
 
-/** The page's JD, read once per page load (it is a full-page scan). */
-let jdCache: PageJd | null | undefined;
-function pageJd(): PageJd | undefined {
-  if (jdCache === undefined) jdCache = readJd(document, pickAdapter(location.href)) ?? null;
-  return jdCache ?? undefined;
-}
+/** The JD of the job on the page now (it is a full-page scan, so it is only repeated when the job changes). */
+const currentJd = createJdReader();
+const pageJd = (): PageJd | undefined => currentJd(document, location.href, pickAdapter(location.href));
 
 function pageReport(): PageReport {
   const jd = pageJd()?.text;

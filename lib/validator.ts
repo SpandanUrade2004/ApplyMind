@@ -14,7 +14,7 @@ export const SYNONYMS: string[][] = [
   ['Large Language Models', 'LLM', 'LLMs', 'Large Language Model'],
   ['Natural Language Processing', 'NLP'],
   ['Computer Vision', 'CV'],
-  ['Retrieval-Augmented Generation', 'RAG'],
+  ['Retrieval-Augmented Generation', 'RAG', 'Retrieval-Augmented'],
   ['Product Management', 'PM'],
   ['Product Requirements Document', 'PRD', 'PRDs'],
   ['A/B testing', 'AB testing', 'A/B tests', 'split testing', 'experimentation'],
@@ -61,6 +61,11 @@ export function canonical(term: string): string {
   return g === undefined ? squash(term) : `#${g}`;
 }
 
+const displayName = (term: string) => {
+  const g = GROUP.get(squash(term));
+  return g === undefined ? term : SYNONYMS[g]![0]!;
+};
+
 export interface ProfileTerm {
   /** The skill as the profile names it (an alias matches, but the skill's name is shown). */
   term: string;
@@ -71,11 +76,21 @@ export interface ProfileTerm {
 
 export const forTrack = (tracks: Track[], track?: Track) => !track || tracks.length === 0 || tracks.includes(track);
 
-/** Skills, aliases and project tech the user can back up, for one track (untagged items count for every track). */
+/**
+ * Skills, aliases, project tech and skills named in experience or project bullets, for one track (untagged items count
+ * for every track). A skill found only in a bullet is shown by its full name: "retrieval-augmented" → "Retrieval-Augmented Generation".
+ */
 export function profileTerms(p: Profile, track?: Track): ProfileTerm[] {
   const pairs: Array<[name: string, said: string]> = [];
   for (const s of p.skills) if (forTrack(s.tracks, track)) for (const a of [s.name, ...s.aliases]) pairs.push([s.name, a]);
   for (const pr of p.projects) if (forTrack(pr.tracks, track)) for (const t of pr.tech) pairs.push([t, t]);
+  for (const e of [...p.experience, ...p.projects]) {
+    if (!forTrack(e.tracks, track)) continue;
+    for (const b of e.bullets) {
+      if (!forTrack(b.tracks, track) || /\bTODO\b/.test(b.text)) continue;
+      for (const said of skillsIn(b.text).values()) pairs.push([displayName(said), said]);
+    }
+  }
   const seen = new Set<string>();
   const out: ProfileTerm[] = [];
   for (const [name, said] of pairs) {
@@ -104,10 +119,15 @@ export function findTerm(keyword: string, terms: ProfileTerm[]): ProfileTerm | u
   if (exact) return exact;
   const words = ` ${normTerm(keyword)} `;
   // Whole-word containment, 2+ characters, so "Java" never matches "JavaScript" and "R" never matches "R&D".
-  return terms.find((t) => {
+  const inside = terms.find((t) => {
     const n = normTerm(t.said);
     return n.length >= 2 && words.includes(` ${n} `);
   });
+  if (inside) return inside;
+  // Worded differently inside a longer phrase ("RAG pipelines"): every skill the phrase names must be backed, so
+  // "GitHub Actions" is not covered by Git.
+  const named = [...skillsIn(keyword).keys()].map((k) => terms.find((t) => t.key === k));
+  return named.every(Boolean) ? named[0] : undefined;
 }
 
 export function matchKeywords(jd: Pick<ExtractJdOutput, 'mustHave' | 'niceToHave' | 'keywords'>, terms: ProfileTerm[]): KeywordMatch {
@@ -282,6 +302,56 @@ export function rewriteProblems(c: RewriteCheck): string[] {
     if (oddCase || (/^[A-Z]/.test(w) && (!starts || companies.has(low)))) {
       reported.push(low);
       problems.push(`adds the name "${w}"`);
+    }
+  }
+  return problems;
+}
+
+// ---------- Honesty check for drafted answers ----------
+
+/** Ordinary phrases that only look like a claim or a number. */
+const IDIOMS = /\b(?:led|leading) to\b|\bdouble[- ]check\w*/gi;
+/** One claim in different tenses is the same claim: a draft is prose, not a reworded bullet. */
+const claimKey = (w: string) => w.toLowerCase().replace(/^lead(?:ing|ership)$/, 'led').replace(/^managing$/, 'managed').replace(/^expert\w*$/, 'expert').replace(/^award\w*$/, 'award');
+
+export interface DraftCheck {
+  text: string;
+  question: string;
+  /** The facts that were sent. */
+  facts: string[];
+  /** Everything the profile backs up, to tell "not in your profile" from "not in the facts for this question". */
+  backed?: string[];
+  /** Job text: may name the hiring company, but never backs up a skill, number or claim. */
+  jdSummary?: string;
+}
+
+/** Skills, numbers, claims and well-known employers in a draft that neither the facts nor the question state; empty = accepted. */
+export function draftProblems(c: DraftCheck): string[] {
+  const problems: string[] = [];
+  const backed = c.backed ?? [];
+  const text = c.text.replace(IDIOMS, ' ');
+  const support = [c.question, ...c.facts].join(' . ');
+
+  const okSkills = skillsIn(support, backed);
+  const inProfile = new Set(backed.map(canonical));
+  for (const [key, said] of skillsIn(text, backed)) {
+    if (!okSkills.has(key)) problems.push(`it names "${said}", which is not in ${inProfile.has(key) ? 'the facts used for this question' : 'your profile'}`);
+  }
+
+  const okNumbers = new Set(numbersIn(support));
+  for (const x of new Set(numbersIn(text))) {
+    if (!okNumbers.has(x) && !okNumbers.has(`${x}+`)) problems.push(`it states the number ${x}, which is not in your facts`);
+  }
+
+  const okClaims = new Set((support.match(CLAIM_RE) ?? []).map(claimKey));
+  for (const w of new Set((text.match(CLAIM_RE) ?? []).map((x) => x.toLowerCase()))) {
+    if (!okClaims.has(claimKey(w))) problems.push(`it claims "${w}", which your facts do not say`);
+  }
+
+  const okNames = ` ${normTerm(`${support} ${c.jdSummary ?? ''}`)} `;
+  for (const name of KNOWN_COMPANIES) {
+    if (new RegExp(`\\b${name}\\b`).test(text) && !okNames.includes(` ${normTerm(name)} `) && !problems.some((p) => p.includes(name))) {
+      problems.push(`it names ${name}, which is not in your facts`);
     }
   }
   return problems;

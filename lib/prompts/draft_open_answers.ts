@@ -1,6 +1,7 @@
 // Task: draft answers to open questions from given (non-identity) facts only (section 9.2).
 // The user always reviews drafts; company-specific past answers arrive with {COMPANY} placeholders.
 import { z } from 'zod';
+import { draftProblems } from '../validator';
 import { UNSURE_RULE, type PromptSpec } from './types';
 
 export interface OpenQuestionInput {
@@ -17,6 +18,8 @@ export interface DraftOpenAnswersInput {
   jdSummary?: string;
   /** Relevant profile facts, non-identity, one per line. Drafts may use only these. */
   facts: string[];
+  /** Skills the profile backs up, for the wording of the honesty check. Never sent. */
+  backed?: string[];
 }
 
 export const draftSchema = z.object({
@@ -38,7 +41,7 @@ export type DraftOpenAnswersOutput = z.infer<typeof draftOpenAnswersOutputSchema
 const system = `You draft short answers to open questions on job application forms. A person reviews every draft before using it.
 
 Rules:
-1. Use only the numbered facts and the job summary given in the request. Never add a skill, tool, number, employer, title or achievement that is not in the facts.
+1. Use only the numbered facts and the job summary given in the request. Never add a skill, tool, number, employer, title or achievement that is not in the facts, and never claim to have led, managed or be expert in something they do not say. The job summary shows what matters for the role: do not name a skill from it unless a fact or the question names it too.
 2. Write {COMPANY} wherever the company name belongs and {ROLE} wherever the role name belongs. Never write a real company name.
 3. Past answers are style and content hints only. Do not copy them word for word, and never carry over details about another company.
 4. Keep each text within its maxLength in characters when one is given; otherwise aim for 60–120 words. Plain first person, no headings, no bullet points, no greetings or sign-offs.
@@ -50,7 +53,7 @@ Rules:
 
 Examples:
 - Question "Why do you want to join us?" with facts ["Built a facial-recognition attendance system in Python"] and a JD about computer vision →
-  {"fieldId":"q1","text":"I want to join {COMPANY} because the {ROLE} work on computer vision matches what I enjoy building. I built a facial-recognition attendance system in Python and would like to keep growing on real products in this area.","usedFacts":["Built a facial-recognition attendance system in Python"],"confidence":0.8}
+  {"fieldId":"q1","text":"I want to join {COMPANY} because the {ROLE} work is close to what I enjoy building. I built a facial-recognition attendance system in Python and would like to keep growing on real products in this area.","usedFacts":["Built a facial-recognition attendance system in Python"],"confidence":0.8}
 - Question "What did you learn from your internship?" with facts ["Built weekly sales dashboards in Excel as an operations intern"], which answer it only in part →
   {"fieldId":"q3","text":"As an operations intern I built weekly sales dashboards in Excel, which gave me hands-on practice in turning raw sales data into something a team can read every week.","usedFacts":["Built weekly sales dashboards in Excel as an operations intern"],"confidence":0.5}
 - Question "Describe your experience leading a 50-person team" with no related facts →
@@ -61,9 +64,24 @@ Output format: a JSON object {"company":string|null,"role":string|null,"drafts":
 /** Compare facts loosely (case, spacing, trailing punctuation): the check is about invented facts, not formatting. */
 const normFact = (x: string) => x.toLowerCase().replace(/\s+/g, ' ').replace(/[.;,\s]+$/, '').trim();
 
+/** Invented skills, numbers and claims in one draft (rule 6 applied to drafts), in words the user can read. */
+function inventedIn(input: DraftOpenAnswersInput, d: { fieldId: string; text: string }): string[] {
+  const q = input.questions.find((x) => x.fieldId === d.fieldId);
+  if (!q || !d.text.trim()) return [];
+  return draftProblems({
+    text: d.text,
+    question: q.label,
+    facts: input.facts,
+    ...(input.backed ? { backed: input.backed } : {}),
+    ...(input.jdSummary ? { jdSummary: input.jdSummary } : {}),
+  });
+}
+
+export const inventedClaims = (input: DraftOpenAnswersInput, output: DraftOpenAnswersOutput): string[] => output.drafts.flatMap((d) => inventedIn(input, d));
+
 export const draftOpenAnswersPrompt: PromptSpec<DraftOpenAnswersInput, DraftOpenAnswersOutput> = {
   id: 'draft_open_answers',
-  version: '1.4.0',
+  version: '1.5.0',
   system,
   buildPrompt: ({ questions, jdSummary, facts }) =>
     [
@@ -99,11 +117,12 @@ export const draftOpenAnswersPrompt: PromptSpec<DraftOpenAnswersInput, DraftOpen
       const unknownFacts = d.usedFacts.filter((f) => !facts.has(normFact(f)));
       if (unknownFacts.length) problems.push(`usedFacts for ${d.fieldId} must be copied exactly from the fact list`);
     }
+    problems.push(...inventedClaims(input, output));
     const missing = input.questions.filter((q) => !output.drafts.some((d) => d.fieldId === q.fieldId));
     if (missing.length) problems.push(`missing fieldIds: ${missing.map((q) => q.fieldId).join(', ')}`);
     return problems;
   },
-  // Too long or built on facts that were not given: that draft is dropped, the others are kept.
+  // Too long, built on facts that were not given, or claiming something they do not say: that draft is dropped, the others are kept.
   salvage: (input, output) => {
     const byId = new Map(input.questions.map((q) => [q.fieldId, q]));
     const facts = new Set(input.facts.map(normFact));
@@ -111,7 +130,7 @@ export const draftOpenAnswersPrompt: PromptSpec<DraftOpenAnswersInput, DraftOpen
     const drafts = output.drafts.filter((d) => {
       const q = byId.get(d.fieldId);
       if (!q || seen.has(d.fieldId) || (q.maxLength && d.text.length > q.maxLength)) return false;
-      if (d.usedFacts.some((f) => !facts.has(normFact(f)))) return false;
+      if (d.usedFacts.some((f) => !facts.has(normFact(f))) || inventedIn(input, d).length) return false;
       seen.add(d.fieldId);
       return true;
     });

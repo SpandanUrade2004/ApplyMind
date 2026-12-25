@@ -2,7 +2,8 @@
 // Never import React, pdfjs-dist or @react-pdf/renderer here (rule 10).
 import { browser, type Browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import { draftQuestionFor, knownOpenQuestions, planAiStep, profileFacts, runAiStep, type DraftProgress } from '@/lib/aiStep';
+import { draftInputFor, draftQuestionFor, knownOpenQuestions, planAiStep, runAiStep, type DraftProgress } from '@/lib/aiStep';
+import type { DraftContext } from '@/lib/draftFacts';
 import { CircuitBreaker, createLimiter, type BreakerState } from '@/lib/breaker';
 import { DRAFT_CONCURRENCY, draftQuestion } from '@/lib/draftStream';
 import type { DraftOpenAnswersInput, DraftOpenAnswersOutput } from '@/lib/prompts/draft_open_answers';
@@ -39,7 +40,7 @@ import { belongsTo, buildApplication, formKey, SESSION_IDLE_MS, startSession, wi
 import { classifyFieldsPrompt, extractJdPrompt, parseResumePrompt, rewriteBulletPrompt } from '@/lib/prompts';
 import { keepCopied } from '@/lib/prompts/parse_resume';
 import { identityForRedaction, parseIdentity } from '@/lib/resume';
-import { jdForDrafts, pinApplies, scoreFor, withJd } from '@/lib/jdUse';
+import { draftContext, pinApplies, scoreFor, withJd } from '@/lib/jdUse';
 import { applyRewrites, defaultEntries, keepChoices, planRewrites, resumeFileName } from '@/lib/tailor';
 import { guessTrack } from '@/lib/validator';
 import { makeRedactor } from '@/lib/redact';
@@ -141,7 +142,7 @@ function prefetchDrafts(
   decisions: FillDecision[],
   profile: Profile,
   settings: Settings,
-  jdSummary: string | undefined,
+  context: DraftContext,
 ): void {
   if (tabId === undefined || !isConfigured(settings)) return;
   const open = knownOpenQuestions(fields, decisions).filter((f) => !prefetched.has(prefetchKey(tabId, f)));
@@ -155,11 +156,10 @@ function prefetchDrafts(
     const t = { autoFill: settings.autoFillThreshold, suggest: settings.suggestThreshold };
     return matchFromBank(open, decisions, vectors, await db.answers.toArray(), t).pastAnswers;
   }).catch(() => new Map<string, PastAnswer[]>());
-  const facts = profileFacts(profile);
   const ctx = { settings, identity: profile.identity };
   for (const f of open) {
     const key = prefetchKey(tabId, f);
-    prefetched.set(key, past.then((p) => startDraft({ questions: [draftQuestionFor(f, p.get(f.fieldId))], facts, ...(jdSummary ? { jdSummary } : {}) }, ctx)));
+    prefetched.set(key, past.then((p) => startDraft(draftInputFor(draftQuestionFor(f, p.get(f.fieldId)), profile, context), ctx)));
     setTimeout(() => prefetched.delete(key), PREFETCH_TTL_MS);
   }
 }
@@ -223,7 +223,9 @@ function updateSession<T>(tabId: number, work: (s: ApplySession | undefined) => 
 function withNames(s: ApplySession, page?: JobInfo & { jd?: string }, ai?: JobInfo): ApplySession {
   const company = page?.company ?? s.company ?? ai?.company;
   const role = page?.role ?? s.role ?? ai?.role;
-  const jdText = s.jdText ?? page?.jd;
+  // Another job on the same page (no reload): its JD replaces the earlier one.
+  const switched = [[page?.company, s.company], [page?.role, s.role]].some(([a, b]) => a && b && a !== b);
+  const jdText = (switched ? page?.jd : undefined) ?? s.jdText ?? page?.jd;
   return { ...s, ...(company ? { company } : {}), ...(role ? { role } : {}), ...(jdText ? { jdText } : {}) };
 }
 
@@ -460,8 +462,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     const made = pinApplies(pinned, jd, url, Date.now());
     const resumeFile = made?.resumeVersionId ? resumeFileName(profile.identity.fullName, { company: made.company ?? '', role: made.role ?? '' }) : undefined;
     const decisions = matchByRules(fields, profile, { disabledFieldIds, ...(resumeFile ? { resumeFile } : {}) });
-    const jdSummary = jdForDrafts(pinned, jd, url, Date.now());
-    prefetchDrafts(sender.tab?.id, fields, decisions, profile, settings, jdSummary);
+    prefetchDrafts(sender.tab?.id, fields, decisions, profile, settings, draftContext(pinned, jd, url, Date.now()));
     return { ok: true, decisions };
   },
 
@@ -497,8 +498,8 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
 
     // Step 4: two batched AI requests in parallel — classify (15 s) and drafts (30 s). Classification goes back
     // to the page as soon as it arrives; drafts are collected with `collectDrafts`.
-    const jdSummary = jdForDrafts(await db.pinnedJd.get('current'), jd, url, Date.now());
-    const plan = planAiStep(fields, decisions, profile, { ...(pastAnswers ? { pastAnswers } : {}), ...(jdSummary ? { jdSummary } : {}) });
+    const context = draftContext(await db.pinnedJd.get('current'), jd, url, Date.now());
+    const plan = planAiStep(fields, decisions, profile, { ...(pastAnswers ? { pastAnswers } : {}), ...context });
     const note = () => (notes.length ? { aiNote: notes.join(' ') } : {});
     if (!plan) return { ok: true, decisions, ...note() };
     if (!isConfigured(settings)) {

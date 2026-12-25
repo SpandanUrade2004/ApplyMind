@@ -11,6 +11,7 @@ import { db, getProfile } from '@/lib/db';
 import { sendMessage } from '@/lib/messages';
 import { makeRedactor } from '@/lib/redact';
 import type { Answer } from '@/lib/types';
+import { deleteAnswer } from '@/lib/undo';
 import { cn } from '@/lib/utils';
 
 type Msg = { kind: 'info' | 'error' | 'success' | 'warning'; text: string } | null;
@@ -193,7 +194,7 @@ function AnswerRow({ a, selected, onSelect, onMessage }: { a: Answer; selected: 
         <Button variant="ghost" size="icon" aria-label="Edit" onClick={() => setEditing(true)} disabled={editing}>
           <Pencil />
         </Button>
-        <Button variant="ghost" size="icon" aria-label="Delete answer" onClick={() => void db.answers.delete(a.id)}>
+        <Button variant="ghost" size="icon" aria-label="Delete answer" onClick={() => void deleteAnswer(a.id)}>
           <Trash2 />
         </Button>
       </div>

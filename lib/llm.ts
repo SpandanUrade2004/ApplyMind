@@ -192,7 +192,7 @@ export function pausedMessage(s: Pick<Settings, 'provider'>): string {
 
 export type TaskResult<O> =
   | { ok: true; output: O; /** swaps {NAME} back locally */ restore: (text: string) => string }
-  | { ok: false; error: string; reason: 'not_configured' | 'pii' | 'provider' | 'invalid' | 'busy' };
+  | { ok: false; error: string; reason: 'not_configured' | 'pii' | 'provider' | 'invalid' | 'busy'; /** why a draft was refused, in words for the user */ detail?: string };
 
 /** Errors worth one retry with the problem appended: the model answered, but not in the right shape. */
 function isShapeError(err: unknown): boolean {

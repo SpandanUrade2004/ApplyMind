@@ -9,6 +9,7 @@ import {
   Settings as SettingsIcon,
   UserRound,
 } from 'lucide-react';
+import { UndoBar } from '@/components/UndoBar';
 import { APP_NAME } from '@/lib/constants';
 import { cn } from '@/lib/utils';
 import { ProfilePage } from './pages/ProfilePage';
@@ -74,6 +75,7 @@ export default function App() {
           </Suspense>
         </div>
       </main>
+      <UndoBar />
     </div>
   );
 }

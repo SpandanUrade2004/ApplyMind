@@ -11,7 +11,7 @@ import { rewriteBulletPrompt } from '@/lib/prompts';
 import { DEFAULT_SETTINGS, pinnedJdSchema, tailoredResumeSchema } from '@/lib/schemas';
 import { applicationFor, applyRewrites, buildResume, bulletsFor, chosenText, defaultEntries, keepChoices, planRewrites, resumeFileName, resumeText } from '@/lib/tailor';
 import type { BulletReview, PinnedJd, Profile } from '@/lib/types';
-import { matchKeywords, maxCharsFor, numbersIn, profileTerms, rewriteProblems } from '@/lib/validator';
+import { canonical, draftProblems, matchKeywords, maxCharsFor, numbersIn, profileTerms, rewriteProblems } from '@/lib/validator';
 
 const parsed = parseProfileJson(readFileSync('data/profile.example.json', 'utf8'));
 if (!parsed.ok) throw new Error('profile');
@@ -201,5 +201,50 @@ describe('rewrite_bullet retry feedback', () => {
       'b1 ("Reduced cost"): 12 characters, the limit is 9',
       'b1: remove at least 6 characters: drop words, or keep only one keyword',
     ]);
+  });
+});
+
+describe('draftProblems: drafts are held to the facts and the question', () => {
+  const check = (text: string, over: Partial<Parameters<typeof draftProblems>[0]> = {}) =>
+    draftProblems({ text, question: 'Why do you want to join us?', facts: ['Skills: Python, SQL', 'Built a churn model in Python on 50k records', 'Led a team of 3'], backed: ['Python', 'SQL', 'LangChain'], ...over });
+
+  it('accepts honest prose, in other tenses and number formats', () => {
+    expect(check('I want to join {COMPANY} as {ROLE}. Leading a team of three, I built a churn model in Python on 50,000 records, which led to a clearer picture of who leaves.')).toEqual([]);
+  });
+
+  it('refuses skills, numbers, claims and employers nobody stated', () => {
+    expect(check('I use Kubernetes daily.')).toEqual(['it names "Kubernetes", which is not in your profile']);
+    expect(check('I use LangChain daily.')).toEqual(['it names "LangChain", which is not in the facts used for this question']);
+    expect(check('My model cut churn by 20%.')[0]).toMatch(/20%/);
+    expect(check('I am an expert in SQL.')[0]).toMatch(/expert/);
+    expect(check('At Google I built a model in Python.')[0]).toMatch(/Google/);
+  });
+
+  it('the question may name a skill or a number; the job text may not', () => {
+    expect(check('I have not used Kubernetes yet, but I would like to.', { question: 'Have you used Kubernetes?' })).toEqual([]);
+    expect(check('I know Kubernetes well.', { jdSummary: 'Requires: Kubernetes.' })).toHaveLength(1);
+    expect(check('I would like to work at Google.', { jdSummary: 'Google is hiring a data intern.' })).toEqual([]);
+  });
+});
+
+describe('skills your bullets describe', () => {
+  // The example profile has a "retrieval-augmented Q&A bot" bullet and no RAG skill.
+  const jd = { mustHave: ['RAG', 'RAG pipelines', 'Python'], niceToHave: [], keywords: [] };
+
+  it('count towards the score instead of being "skills to learn"', () => {
+    const m = matchKeywords(jd, profileTerms(profile));
+    expect(m).toMatchObject({ missing: [], score: 100 });
+    expect(m.matchedAs.RAG).toBe('Retrieval-Augmented Generation');
+  });
+
+  it('only for the track of the bullet, and only what is named', () => {
+    expect(matchKeywords(jd, profileTerms(profile, 'product')).missing).toContain('RAG');
+    expect(matchKeywords({ mustHave: ['GitHub Actions', 'Kubernetes'], niceToHave: [], keywords: [] }, [...profileTerms(profile), { term: 'Git', said: 'Git', key: canonical('Git') }]).matched).toEqual([]);
+  });
+
+  it('may be named in the reworded bullet that describes them, and in no other', () => {
+    const base = { facts: [], profileSkills: ['RAG'], forbidden: [], maxChars: 200 };
+    expect(rewriteProblems({ ...base, original: 'Built a retrieval-augmented bot', rewrite: 'Built a RAG bot' })).toEqual([]);
+    expect(rewriteProblems({ ...base, original: 'Built a chat bot', rewrite: 'Built a RAG bot' })).not.toEqual([]);
   });
 });

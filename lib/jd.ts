@@ -1,6 +1,7 @@
 // Job description from the page (section 11.1), read locally in the content script.
 // Order: the site adapter's selector → a single schema.org JobPosting description → the largest text block that
 // reads like a JD (mentions responsibilities / requirements / qualifications) and holds no form.
+import { readJobInfo } from './jobInfo';
 import { type SiteAdapter } from './sites/types';
 
 export interface PageJd {
@@ -73,4 +74,23 @@ export function readJd(doc: Document, adapter?: SiteAdapter): PageJd | undefined
   if (ld && ld.length >= MIN_CHARS) return { text: ld.slice(0, MAX_CHARS), source: 'jsonld' };
   const h = heuristic(doc);
   return h ? { text: h, source: 'heuristic' } : undefined;
+}
+
+/**
+ * Reads the JD once per job, not once per page load: many job sites switch jobs without a reload. It is read again
+ * when the address, the job's names or the page's headings change, and a page without a JD is always tried again.
+ */
+export function createJdReader(read: typeof readJd = readJd): (doc: Document, url: string, adapter?: SiteAdapter) => PageJd | undefined {
+  let last: { page: string; job: string; jd: PageJd } | undefined;
+  return (doc, url, adapter) => {
+    const { company, role } = readJobInfo(doc, adapter);
+    const job = company && role ? JSON.stringify([company, role]) : '';
+    const page = JSON.stringify([url, company, role, doc.title, doc.querySelector('h1')?.textContent?.trim()]);
+    if (last?.page === page) return last.jd;
+    const jd = read(doc, adapter);
+    if (jd) last = { page, job, jd };
+    // The next step of the same job's form often no longer shows the JD: keep the one already read.
+    else if (!job || last?.job !== job) last = undefined;
+    return last?.jd;
+  };
 }

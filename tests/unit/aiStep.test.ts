@@ -4,7 +4,8 @@ import { MockLanguageModelV4 } from 'ai/test';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { draftQuestion } from '@/lib/draftStream';
 import { streamModel } from './streamMock';
-import { applyAiResult, degreeFact, planAiStep, profileFacts, runAiStep } from '@/lib/aiStep';
+import { applyAiResult, draftInputFor, planAiStep, runAiStep } from '@/lib/aiStep';
+import { degreeFact, factsForQuestion, MAX_FACTS, profileFacts } from '@/lib/draftFacts';
 import type { ClassifyFieldsInput } from '@/lib/prompts/classify_fields';
 import { DEFAULT_THRESHOLDS } from '@/lib/constants';
 import { db } from '@/lib/db';
@@ -57,7 +58,7 @@ describe('planAiStep', () => {
 
   it('carries no identity value once redacted, and no identity fields at all', () => {
     const r = makeRedactor(profile.identity);
-    const text = r.redact(classifyFieldsPrompt.buildPrompt(plan.classify!)) + r.redact(draftOpenAnswersPrompt.buildPrompt(plan.drafts!));
+    const text = r.redact(classifyFieldsPrompt.buildPrompt(plan.classify!)) + plan.drafts!.questions.map((q) => r.redact(draftOpenAnswersPrompt.buildPrompt(draftInputFor(q, profile, plan.drafts!.context)))).join('\n');
     expect(() => assertNoPII(text, profile.identity)).not.toThrow();
     const facts = profileFacts(profile).join('\n');
     for (const v of [profile.identity.email, profile.identity.phone, profile.identity.city, profile.identity.linkedin!]) {
@@ -447,5 +448,78 @@ describe('answers that are only partly valid', () => {
       ] },
     );
     expect(d.output.drafts.map((x) => x.fieldId)).toEqual(['f3']);
+  });
+});
+
+describe('factsForQuestion', () => {
+  const bullets = (id: string, texts: string[]) => texts.map((text, i) => ({ id: `${id}${i}`, text, tracks: [] }));
+  // More than 25 facts, with the projects last: the old "first 25" never reached them.
+  const long = {
+    ...profile,
+    experience: Array.from({ length: 6 }, (_, i) => ({
+      id: `e${i}`, company: `Company ${i}`, title: 'Operations Intern', start: '2024-01', end: '2024-06', tracks: ['product'],
+      bullets: bullets(`e${i}`, ['Wrote weekly reports for the sales desk', 'Answered customer tickets', 'Kept the stock list up to date', 'Planned the office move']),
+    })),
+    projects: [
+      { id: 'p1', name: 'Doc Q&A Bot', tech: ['Python', 'FAISS'], tracks: ['ai_engineering'], bullets: bullets('p1', ['Built a retrieval-augmented bot over 200 manuals']) },
+      { id: 'p2', name: 'EventFlow', tech: ['React'], tracks: ['product'], bullets: bullets('p2', ['Made a booking page for college events']) },
+    ],
+  };
+
+  it('a project question gets project facts, and no more than the limit', () => {
+    const facts = factsForQuestion(long, 'Describe a project you are proud of');
+    expect(facts.length).toBeLessThanOrEqual(MAX_FACTS);
+    for (const t of ['Doc Q&A Bot', 'retrieval-augmented bot', 'EventFlow', 'booking page', 'Skills: Python']) expect(facts.join('\n')).toContain(t);
+  });
+
+  it('the job and the track decide what an open question like "Why us?" gets', () => {
+    const facts = factsForQuestion(long, 'Why do you want to join us?', { jdSummary: 'Requires: Python, RAG.', track: 'ai_engineering' }).join('\n');
+    expect(facts).toContain('retrieval-augmented bot');
+  });
+
+  it('never sends a bullet without the job or project it belongs to', () => {
+    const facts = factsForQuestion(long, 'Tell us about your work experience');
+    const at = facts.findIndex((x) => x.startsWith('Wrote weekly reports') || x.startsWith('Answered customer'));
+    expect(at).toBeGreaterThan(0);
+    expect(facts.slice(0, at).some((x) => x.startsWith('Operations Intern at'))).toBe(true);
+  });
+});
+
+describe('a draft with an invented skill', () => {
+  const fields = [f('why', 'Why do you want to join us?', 'textarea')];
+  const settings: Settings = {
+    provider: 'custom', model: 'm', apiKey: 'k', fallbackModel: 'other', autoFillThreshold: 0.85, suggestThreshold: 0.7,
+    llmConfidenceThreshold: 0.8, enabledSites: [], disabledFields: {}, assistMode: true, zdrOnly: false,
+  };
+  const run = async (texts: string[]) => {
+    let i = 0;
+    const m = streamModel(() => ({ text: JSON.stringify({ company: null, role: null, drafts: [{ fieldId: 'q1', text: texts[Math.min(i++, texts.length - 1)], usedFacts: [], confidence: 0.8 }] }) }));
+    const other = streamModel(() => ({ text: '{}' }));
+    const rules = matchByRules(fields, profile);
+    const step = await runAiStep(fields, rules, planAiStep(fields, rules, profile)!, profile, settings, {
+      classify: async () => ({ ok: false, error: 'unused', reason: 'provider' }),
+      draft: (input) => draftQuestion(input, { settings, identity: profile.identity }, { models: { m, other } }),
+    }, (t) => t);
+    return { final: await step.drafts!.final(), m, other };
+  };
+
+  it('is asked again once with the reason, then dropped, and the field says why', async () => {
+    const { final, m, other } = await run(['I deployed models on Kubernetes.']);
+    expect(m.doStreamCalls).toHaveLength(2);
+    expect(JSON.stringify(m.doStreamCalls[1]!.prompt)).toContain('Kubernetes');
+    expect(other.doStreamCalls).toHaveLength(0);
+    expect(final.decisions[0]).toMatchObject({ status: 'needs_you' });
+    expect(final.decisions[0]!.value).toBeUndefined();
+    expect(final.decisions[0]!.note).toBe('AI draft not used: it names "Kubernetes", which is not in your profile. Write this yourself.');
+  });
+
+  it('is used when the second try is honest', async () => {
+    const { final } = await run(['I deployed models on Kubernetes.', 'I build models in Python.']);
+    expect(final.decisions[0]).toMatchObject({ status: 'suggested', value: 'I build models in Python.' });
+  });
+
+  it('never sends the list the check uses', async () => {
+    const { m } = await run(['I build models in Python.']);
+    expect(JSON.stringify(m.doStreamCalls[0]!.prompt)).not.toContain('backed');
   });
 });

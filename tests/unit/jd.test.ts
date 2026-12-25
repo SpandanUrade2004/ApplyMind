@@ -4,8 +4,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { MockLanguageModelV4 } from 'ai/test';
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
-import { readJd } from '@/lib/jd';
-import { PIN_FRESH_MS, jdForDrafts, pinApplies, withJd } from '@/lib/jdUse';
+import { createJdReader, readJd } from '@/lib/jd';
+import { PIN_FRESH_MS, draftContext, jdForDrafts, pinApplies, withJd } from '@/lib/jdUse';
 import { runTask } from '@/lib/llm';
 import { buildApplication, startSession } from '@/lib/metrics';
 import { parseProfileJson } from '@/lib/profile';
@@ -54,6 +54,48 @@ describe('readJd', () => {
     const jd = readJd(doc(readFileSync(real, 'utf8')), pickAdapter('https://internshala.com/job/detail/x'));
     expect(jd?.text.length).toBeGreaterThan(300);
     expect(jd!.text).toMatch(/responsibilit|skill|about/i);
+  });
+});
+
+describe('createJdReader', () => {
+  const job = (role: string, body: string) => `<title>Jobs</title><h1>${role}</h1><section>${body} ${JD_BODY}</section>`;
+  const setup = () => {
+    let reads = 0;
+    const read = createJdReader((d, a) => (reads++, readJd(d, a)));
+    return { read, reads: () => reads };
+  };
+  const ashby = pickAdapter('https://jobs.ashbyhq.com/acme/1');
+
+  it('gives the new description when the job changes without a reload', () => {
+    const { read, reads } = setup();
+    const page = doc(job('Data Analyst', 'First job.'));
+    expect(read(page, 'https://x.example/jobs/1')!.text).toContain('First job.');
+    expect(read(page, 'https://x.example/jobs/1')!.text).toContain('First job.');
+    expect(reads()).toBe(1); // still one scan per job
+    page.querySelector('section')!.textContent = `Second job. ${JD_BODY}`;
+    expect(read(page, 'https://x.example/jobs/2')!.text).toContain('Second job.');
+    // Same address, another job.
+    page.querySelector('h1')!.textContent = 'AI Engineer';
+    page.querySelector('section')!.textContent = `Third job. ${JD_BODY}`;
+    expect(read(page, 'https://x.example/jobs/2')!.text).toContain('Third job.');
+  });
+
+  it('never remembers a miss', () => {
+    const { read } = setup();
+    const page = doc('<h1>Jobs</h1><section>Loading…</section>');
+    expect(read(page, 'https://x.example/1')).toBeUndefined();
+    page.querySelector('section')!.textContent = `Loaded. ${JD_BODY}`;
+    expect(read(page, 'https://x.example/1')!.text).toContain('Loaded.');
+  });
+
+  it('keeps the JD on the next step of the same job only', () => {
+    const { read } = setup();
+    const page = doc(`<title>AI Engineer @ Acme</title><section>${JD_BODY}</section>`);
+    expect(read(page, 'https://jobs.ashbyhq.com/acme/1', ashby)).toBeDefined();
+    page.querySelector('section')!.remove();
+    expect(read(page, 'https://jobs.ashbyhq.com/acme/1/application', ashby)).toBeDefined();
+    page.title = 'Designer @ Acme';
+    expect(read(page, 'https://jobs.ashbyhq.com/acme/2/application', ashby)).toBeUndefined();
   });
 });
 
@@ -124,6 +166,8 @@ describe('pinned JD', () => {
     expect(pinApplies(pin, undefined, 'https://x', now + PIN_FRESH_MS)).toBeUndefined();
     expect(jdForDrafts(pin, undefined, 'https://x', now)).toBe('Role: Data Analyst. Requires: SQL.');
     expect(jdForDrafts(undefined, 'P'.repeat(5000), 'https://x', now)).toHaveLength(1500);
+    expect(draftContext(pin, undefined, 'https://x', now)).toEqual({ jdSummary: 'Role: Data Analyst. Requires: SQL.', track: 'data_science' });
+    expect(draftContext(pin, 'Other JD', 'https://other.example/job', now)).toEqual({ jdSummary: 'Other JD' }); // not the pinned job's track
   });
 
   it('adds JD text, track and match score to a logged application, keeping edits', () => {

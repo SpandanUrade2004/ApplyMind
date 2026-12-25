@@ -9,44 +9,12 @@ import type { ClassifyFieldsInput, ClassifyFieldsOutput } from './prompts/classi
 import type { DraftOpenAnswersInput, DraftOpenAnswersOutput } from './prompts/draft_open_answers';
 import type { TaskResult } from './llm';
 import type { Profile, ScannedField, Settings } from './types';
-import { courseDone } from './yesNo';
+import { factsForQuestion, type DraftContext } from './draftFacts';
+import { profileTerms } from './validator';
 
 const CHOICE_KINDS = new Set(['select', 'radio', 'combobox']);
 const TEXT_KINDS = new Set(['text', 'textarea']);
 const QUESTION_LIKE = /\?\s*$|^\s*(why|what|how|describe|tell|explain|share|briefly|write|any\s+(message|comments?))/i;
-const MAX_FACTS = 25;
-
-const isTodo = (s: string | undefined) => !s || /\bTODO\b/.test(s);
-
-/**
- * Degree status in plain words. A course whose final year is over is "completed", even if the certificate has not
- * arrived; only a later end year (or this year before July) is "final-year / graduating".
- */
-export function degreeFact(e: Profile['education'][number], now: Date = new Date()): string {
-  const name = `${e.degree}${e.branch ? ` in ${e.branch}` : ''}`;
-  return courseDone(e, now) ? `Completed ${name} in ${e.endYear}` : `${name} student, graduating in ${e.endYear}`;
-}
-
-/** Non-identity profile facts for drafts: education summary, skills, experience and project lines (rule 4: no identity). */
-export function profileFacts(p: Profile, now: Date = new Date()): string[] {
-  const facts: string[] = [];
-  const ug = p.education.find((e) => e.level === 'pg') ?? p.education.find((e) => e.level === 'ug');
-  if (ug?.degree) facts.push(degreeFact(ug, now));
-  for (const s of Object.values(p.summaryByTrack ?? {})) if (!isTodo(s)) facts.push(s);
-  const skills = p.skills.map((s) => s.name).filter((n) => !isTodo(n));
-  if (skills.length) facts.push(`Skills: ${skills.join(', ')}`);
-  for (const x of p.experience) {
-    facts.push(`${x.title} at ${x.company} (${x.start} to ${x.end ?? 'present'}${x.mode ? `, ${x.mode}` : ''})`);
-    for (const b of x.bullets) if (!isTodo(b.text)) facts.push(b.text);
-  }
-  for (const pr of p.projects) {
-    const tech = pr.tech.filter((t) => !isTodo(t));
-    facts.push(`Project ${pr.name}${tech.length ? ` (${tech.join(', ')})` : ''}`);
-    for (const b of pr.bullets) if (!isTodo(b.text)) facts.push(b.text);
-  }
-  for (const c of p.certifications ?? []) facts.push(`Certification: ${c.name}${c.issuer ? ` (${c.issuer})` : ''}`);
-  return facts.filter((f) => !isTodo(f)).slice(0, MAX_FACTS);
-}
 
 /**
  * The AI step for one form: two batched requests sent in parallel (rule 5 as amended, see Decisions log):
@@ -54,7 +22,8 @@ export function profileFacts(p: Profile, now: Date = new Date()): string[] {
  */
 export interface AiPlan {
   classify?: ClassifyFieldsInput;
-  drafts?: DraftOpenAnswersInput;
+  /** One request per question: `draftInputFor` adds the facts that fit it. */
+  drafts?: { questions: DraftQuestion[]; context: DraftContext };
   classifyIds: Set<string>;
   draftIds: Set<string>;
 }
@@ -77,6 +46,16 @@ export function draftQuestionFor(f: ScannedField, past?: Array<{ question: strin
   return { fieldId: f.fieldId, label: f.label, ...(f.maxLength ? { maxLength: f.maxLength } : {}), ...(past?.length ? { pastAnswers: past } : {}) };
 }
 
+/** The request for one question: only the facts relevant to it, plus what the honesty check needs (never sent). */
+export function draftInputFor(q: DraftQuestion, profile: Profile, context: DraftContext): DraftOpenAnswersInput {
+  return {
+    questions: [q],
+    facts: factsForQuestion(profile, q.label, context),
+    ...(context.jdSummary ? { jdSummary: context.jdSummary } : {}),
+    backed: profileTerms(profile).map((t) => t.said),
+  };
+}
+
 /** Open questions the rules already recognised: these can be drafted before the bank and classification run. */
 export function knownOpenQuestions(fields: ScannedField[], decisions: FillDecision[]): ScannedField[] {
   const byId = new Map(decisions.map((d) => [d.fieldId, d]));
@@ -93,13 +72,13 @@ export function planAiStep(
   fields: ScannedField[],
   decisions: FillDecision[],
   profile: Profile,
-  opts: { jdSummary?: string; pastAnswers?: Map<string, Array<{ question: string; answer: string }>> } = {},
+  opts: DraftContext & { pastAnswers?: Map<string, Array<{ question: string; answer: string }>> } = {},
 ): AiPlan | undefined {
-  const { jdSummary } = opts;
+  const { jdSummary, track } = opts;
   const question = (f: ScannedField) => draftQuestionFor(f, opts.pastAnswers?.get(f.fieldId));
   const byId = new Map(fields.map((f) => [f.fieldId, f]));
   const classify: ClassifyFieldsInput['fields'] = [];
-  const questions: DraftOpenAnswersInput['questions'] = [];
+  const questions: DraftQuestion[] = [];
   for (const d of decisions) {
     const f = byId.get(d.fieldId);
     if (!f || d.status !== 'needs_you' || f.kind === 'file' || f.currentValue.trim()) continue;
@@ -130,7 +109,7 @@ export function planAiStep(
   return {
     ...(classify.length ? { classify: { fields: classify, allowedTypes: LLM_CLASSIFIABLE_FIELD_TYPES } } : {}),
     // No open questions → no drafts request at all.
-    ...(questions.length ? { drafts: { questions, facts: profileFacts(profile), ...(jdSummary ? { jdSummary } : {}) } } : {}),
+    ...(questions.length ? { drafts: { questions, context: { ...(jdSummary ? { jdSummary } : {}), ...(track ? { track } : {}) } } } : {}),
     classifyIds: new Set(classify.map((c) => c.fieldId)),
     draftIds: new Set(questions.map((q) => q.fieldId)),
   };
@@ -147,6 +126,8 @@ export interface ApplyAiOptions {
   restore: (text: string) => string;
   /** Questions whose draft is still being written: they say "Drafting…" instead of "write this yourself". */
   pendingDrafts?: ReadonlySet<string>;
+  /** Questions whose draft did not pass the checks, with the reason. */
+  refusedDrafts?: ReadonlyMap<string, string>;
 }
 
 /** Merges the AI answer into the rule decisions. Drafts are always yellow suggestions (the user reviews them). */
@@ -163,13 +144,18 @@ export function applyAiResult(
   const drafts = new Map(out.drafts.filter((d) => plan.draftIds.has(d.fieldId)).map((d) => [d.fieldId, d]));
 
   const pending = (id: string) => !!opts.pendingDrafts?.has(id) && plan.draftIds.has(id);
-  const waiting = (id: string, note: string) => (pending(id) ? 'Drafting an answer…' : note);
+  const waiting = (id: string, note: string) => {
+    if (pending(id)) return 'Drafting an answer…';
+    const why = opts.refusedDrafts?.get(id);
+    return why ? `AI draft not used: ${why}. Write this yourself.` : note;
+  };
 
   return decisions.map((d) => {
     const f = byId.get(d.fieldId);
     if (f && pending(d.fieldId) && !classified.has(d.fieldId)) {
       return { ...d, note: 'Drafting an answer…' };
     }
+    if (f && opts.refusedDrafts?.has(d.fieldId) && !classified.has(d.fieldId)) return { ...d, note: waiting(d.fieldId, '') };
     if (!f || (!classified.has(d.fieldId) && !drafts.has(d.fieldId))) return d;
     const c = classified.get(d.fieldId);
     const type = (c?.fieldType as FieldType | undefined) ?? d.fieldType;
@@ -323,7 +309,7 @@ export async function runAiStep(
   const results = new Map<string, TaskResult<DraftOpenAnswersOutput>>();
   const draftRuns = questions.map((q) =>
     runners
-      .draft({ ...plan.drafts!, questions: [q] })
+      .draft(draftInputFor(q, profile, plan.drafts!.context))
       .catch((e: unknown): TaskResult<DraftOpenAnswersOutput> => ({ ok: false, error: e instanceof Error ? e.message : String(e), reason: 'provider' }))
       .then((res) => [q.fieldId, res] as const),
   );
@@ -342,6 +328,7 @@ export async function runAiStep(
       threshold,
       restore,
       pendingDrafts,
+      refusedDrafts: new Map([...results].flatMap(([id, r]) => (!r.ok && r.detail ? [[id, r.detail] as const] : []))),
     });
     const failed = [...results.values()].flatMap((r) => (r.ok ? [] : [r]));
     const draftNotes = failed.some((r) => r.reason === 'busy') ? [busyMessage(settings, merged)] : [];

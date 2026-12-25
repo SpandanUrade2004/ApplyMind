@@ -1,5 +1,6 @@
 // Which job description goes with a form (drafts, application log). Pure; unit-tested.
 import { formKey } from './metrics';
+import type { DraftContext } from './draftFacts';
 import type { ExtractJdOutput } from './prompts/extract_jd';
 import { jdSummary, matchKeywords, profileTerms } from './validator';
 import type { Application, PinnedJd, Profile } from './types';
@@ -25,6 +26,13 @@ export function jdForDrafts(pin: PinnedJd | undefined, pageJd: string | undefine
   if (p?.extracted) return jdSummary(p.extracted) || undefined;
   const text = p?.text ?? pageJd;
   return text ? text.slice(0, JD_CONTEXT_CHARS) : undefined;
+}
+
+/** What drafts know about the job: its summary, and the track of the pinned JD when that is the one used. */
+export function draftContext(pin: PinnedJd | undefined, pageJd: string | undefined, pageUrl: string, now: number): DraftContext {
+  const summary = jdForDrafts(pin, pageJd, pageUrl, now);
+  const track = pinApplies(pin, pageJd, pageUrl, now)?.track;
+  return { ...(summary ? { jdSummary: summary } : {}), ...(track ? { track } : {}) };
 }
 
 export function scoreFor(extracted: ExtractJdOutput, profile: Profile, track?: string) {

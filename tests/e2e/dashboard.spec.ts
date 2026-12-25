@@ -64,4 +64,21 @@ test('Tracker views and Answer bank editing', async ({ extPage }, info) => {
   await extPage.getByRole('region', { name: 'Merge' }).getByRole('button', { name: 'Merge' }).click();
   await expect(extPage.locator('main li')).toHaveCount(2);
   await expect(extPage.getByText('Also asked as: “Laptop available?”')).toBeVisible();
+
+  // Delete and Undo, on both pages.
+  await extPage.locator('main li', { hasText: 'Notice period' }).getByRole('button', { name: 'Delete answer' }).click();
+  await expect(extPage.locator('main li')).toHaveCount(1);
+  await extPage.getByRole('button', { name: 'Undo' }).click();
+  await expect(notice).toContainText('Immediate');
+  await expect(notice.getByRole('button', { name: 'Unlock' })).toBeVisible();
+  await expect(extPage.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+
+  await extPage.evaluate(() => (location.hash = '#/tracker'));
+  const globex = extPage.locator('tbody tr', { has: extPage.locator('input[value="Globex"]') });
+  await globex.getByRole('button', { name: 'Delete' }).click();
+  await expect(extPage.locator('tbody tr')).toHaveCount(1);
+  await expect(extPage.getByRole('status')).toContainText('Deleted Data Intern at Globex.');
+  await extPage.screenshot({ path: info.outputPath('undo.png') });
+  await extPage.getByRole('button', { name: 'Undo' }).click();
+  await expect(globex).toHaveCount(1);
 });

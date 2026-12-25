@@ -9,6 +9,7 @@ import { downloadBlob } from '@/lib/download';
 import { db, TABLE_NAMES } from '@/lib/db';
 import { getSettings, saveSettings } from '@/lib/settings';
 import type { Settings } from '@/lib/types';
+import { undoStore } from '@/lib/undo';
 
 const describe = (c: Counts) =>
   `${c.profile ? 'your profile' : 'no profile'}, ${c.answers} answers, ${c.applications} applications, ${c.resumeVersions} resumes, ${c.requestLog} AI requests`;
@@ -95,6 +96,7 @@ export function ClearDataCard({ onCleared }: { onCleared: () => void }) {
     await browser.storage.local.clear();
     await browser.storage.session.clear();
     setMsg('Everything was deleted.');
+    undoStore.forget();
     onCleared();
   }
   return (

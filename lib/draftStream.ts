@@ -12,7 +12,7 @@ import {
   describeLlmError, getModel, httpStatusOf, isConfigured, isThinkingRejection, isTransientError, logRequest, lowerThinking,
   modelChain, pausedMessage, rawError, retryAfterMs, speedOptions, temperatureFor, type TaskResult,
 } from './llm';
-import { draftOpenAnswersPrompt as spec, type DraftOpenAnswersInput, type DraftOpenAnswersOutput } from './prompts/draft_open_answers';
+import { draftOpenAnswersPrompt as spec, inventedClaims, type DraftOpenAnswersInput, type DraftOpenAnswersOutput } from './prompts/draft_open_answers';
 import { assertNoPII, makeRedactor } from './redact';
 import type { Profile, Settings } from './types';
 
@@ -36,7 +36,8 @@ export interface DraftDeps {
 
 type AttemptEnd =
   | { kind: 'ok'; value: DraftOpenAnswersOutput }
-  | { kind: 'invalid'; problem: string }
+  /** `refused`: the text claims something the facts do not say (in words the user can read). */
+  | { kind: 'invalid'; problem: string; refused?: string }
   | { kind: 'cancelled' }
   | { kind: 'error'; err: unknown; message: string; timedOut: boolean };
 
@@ -86,7 +87,7 @@ export async function draftQuestion(
     let shapeRetried = false;
     let sameRetried = false;
     let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
-    let last: { error: string; reason: 'provider' | 'invalid' | 'busy' } = { error: `${name} did not draft an answer.`, reason: 'provider' };
+    let last: { error: string; reason: 'provider' | 'invalid' | 'busy'; detail?: string } = { error: `${name} did not draft an answer.`, reason: 'provider' };
     const runs = new Map<number, { cancel: () => void }>();
     const counted = new Set<string>();
     /** Models whose provider rejected their JSON: asked in plain-text JSON from then on. */
@@ -129,11 +130,15 @@ export async function draftQuestion(
         return finish({ ok: true, output: toReal(end.value), restore: redactor.restore });
       }
       if (end.kind === 'invalid') {
-        last = { error: `The AI answer did not pass checks: ${end.problem}`, reason: 'invalid' };
+        last = end.refused
+          ? { error: 'An AI draft was not used, because it said something your profile does not. The reason is next to that question.', reason: 'invalid', detail: end.refused }
+          : { error: `The AI answer did not pass checks: ${end.problem}`, reason: 'invalid' };
         if (!shapeRetried && left > minLeft) {
           shapeRetried = true;
           return start(modelId, end.problem, options);
         }
+        // Invented claims get one retry, then the draft is dropped: no other model is asked to try its luck.
+        if (end.refused) return finish({ ok: false, ...last });
       } else {
         const transient = end.timedOut || isTransientError(end.err);
         if (transient && !counted.has(modelId)) {
@@ -196,7 +201,9 @@ export async function draftQuestion(
       const accept = async (output: DraftOpenAnswersOutput): Promise<AttemptEnd> => {
         const problems = spec.validate?.(sent, output) ?? [];
         await log({ responseText: JSON.stringify(output), ok: problems.length === 0, ...(problems.length ? { error: problems.join('; ') } : {}) });
-        return problems.length ? { kind: 'invalid', problem: problems.join('; ') } : { kind: 'ok', value: output };
+        if (!problems.length) return { kind: 'ok', value: output };
+        const refused = inventedClaims(sent, output).join('; ');
+        return { kind: 'invalid', problem: problems.join('; '), ...(refused ? { refused } : {}) };
       };
       const done = (async (): Promise<AttemptEnd> => {
         resetIdle();
