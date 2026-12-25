@@ -3,13 +3,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { Ban, Check, CheckCircle2, ClipboardCheck, LayoutDashboard, Loader2, Pencil, Pin, RotateCcw, Save, Wand2, X } from 'lucide-react';
+import { FormStrip } from '@/components/FormStrip';
+import { FILL_STATUS_LABEL, StatusMark } from '@/components/StatusMark';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/form';
+import { Wordmark } from '@/components/Wordmark';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { findDuplicate } from '@/lib/applications';
-import { APP_NAME } from '@/lib/constants';
 import { db } from '@/lib/db';
+import { fieldTypeLabel, statusLabel } from '@/lib/labels';
 import { summarizeCounts as summary, type FillStatus } from '@/lib/matcher';
 import { fillStateKey, revertMessage, sendMessage, stageKey, type PinResult, type EditAction, type FillReportItem, type TabFillState } from '@/lib/messages';
 import { getSettings, saveSettings } from '@/lib/settings';
@@ -19,18 +22,6 @@ import { siteKey } from '@/lib/sites';
 import { cn } from '@/lib/utils';
 
 const ORDER: FillStatus[] = ['needs_you', 'suggested', 'filled', 'skipped'];
-const STATUS_LABEL: Record<FillStatus, string> = {
-  needs_you: 'Needs you',
-  suggested: 'Check these',
-  filled: 'Filled',
-  skipped: 'Left as is',
-};
-const STATUS_STYLE: Record<FillStatus, string> = {
-  needs_you: 'border-l-red-600',
-  suggested: 'border-l-yellow-500',
-  filled: 'border-l-green-600',
-  skipped: 'border-l-border',
-};
 const EDITABLE_KINDS = /^(text|textarea|email|tel|number|date|select)$/;
 
 export default function App() {
@@ -161,9 +152,9 @@ export default function App() {
     else await loadTab();
   }
 
-  async function locate(item: FillReportItem) {
+  async function locate(fieldId: string) {
     if (!tab) return;
-    const res = await sendMessage('locateField', { tabId: tab.id, fieldId: item.fieldId });
+    const res = await sendMessage('locateField', { tabId: tab.id, fieldId });
     if (!res.ok) setError(res.error);
   }
 
@@ -205,13 +196,13 @@ export default function App() {
   return (
     <div className="flex min-h-screen flex-col gap-4 p-4">
       <header className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold">{APP_NAME}</h1>
+        <Wordmark />
         <Button variant="ghost" size="sm" onClick={() => void sendMessage('openDashboard')}>
           <LayoutDashboard /> Dashboard
         </Button>
       </header>
 
-      <div className="flex items-center gap-2 rounded-md border bg-muted px-3 py-2 text-sm" role="status">
+      <div className="flex items-center gap-2 rounded-md bg-muted px-3 py-2 text-sm" role="status">
         {busy ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <CheckCircle2 className="size-4 shrink-0 text-muted-foreground" />}
         <span>{stage}</span>
       </div>
@@ -221,13 +212,17 @@ export default function App() {
       {duplicate ? (
         <Alert variant="warning">
           You already applied for {duplicate.role} at {duplicate.company} on {new Date(duplicate.appliedOn).toLocaleDateString()} (status:{' '}
-          {duplicate.status}). Check before applying again.
+          {statusLabel(duplicate.status).toLowerCase()}). Check before applying again.
         </Alert>
       ) : null}
       {state?.company || state?.role ? (
         <p className="text-xs text-muted-foreground">
           Form for {[state.role, state.company].filter(Boolean).join(' at ')}
         </p>
+      ) : null}
+
+      {state?.items.length ? (
+        <FormStrip fields={state.items.map((i) => ({ id: i.fieldId, label: i.label, status: i.status }))} onSelect={(id) => void locate(id)} />
       ) : null}
 
       <div className="grid grid-cols-2 gap-2">
@@ -263,16 +258,16 @@ export default function App() {
       {grouped.map((g) => (
         <section key={g.status} className="flex flex-col gap-1.5">
           <h2 className="flex items-center gap-2 text-sm font-medium">
-            {STATUS_LABEL[g.status]} <Badge>{g.items.length}</Badge>
+            <StatusMark status={g.status} /> {FILL_STATUS_LABEL[g.status]} <Badge>{g.items.length}</Badge>
             {g.status === 'suggested' && acceptable.length > 1 ? (
               <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void acceptAll()} title="Written AI answers are not included: read those one by one">
                 <Check /> Accept {acceptable.length} short answers
               </Button>
             ) : null}
           </h2>
-          <ul className="flex flex-col gap-1.5">
+          <ul className="flex flex-col">
             {g.items.map((item) => (
-              <FieldRow key={item.fieldId} item={item} onEdit={(a, v) => void edit(item, a, v)} onLocate={() => void locate(item)} />
+              <FieldRow key={item.fieldId} item={item} onEdit={(a, v) => void edit(item, a, v)} onLocate={() => void locate(item.fieldId)} />
             ))}
           </ul>
         </section>
@@ -295,7 +290,7 @@ function FieldRow({ item, onEdit, onLocate }: { item: FillReportItem; onEdit: (a
   const canType = EDITABLE_KINDS.test(item.kind ?? 'text');
 
   return (
-    <li className={cn('rounded-md border border-l-4 px-3 py-2 text-xs', STATUS_STYLE[item.status])}>
+    <li className="border-t py-2 text-xs">
       <button type="button" className="text-left font-medium underline-offset-2 hover:underline" onClick={onLocate} title="Show on the page">
         {item.label || '(no label)'}
       </button>
@@ -315,7 +310,7 @@ function FieldRow({ item, onEdit, onLocate }: { item: FillReportItem; onEdit: (a
         <div className={cn('text-foreground', (item.value?.length ?? 0) > 80 ? 'whitespace-pre-wrap' : 'truncate')}>{item.value}</div>
       ) : null}
       <div className="text-muted-foreground">
-        {[item.fieldType, sourceText(item), item.note].filter(Boolean).join(' · ')}
+        {[item.fieldType ? fieldTypeLabel(item.fieldType) : '', sourceText(item), item.note].filter(Boolean).join(' · ')}
       </div>
       {!editing && item.status !== 'skipped' ? (
         <div className="mt-1 flex gap-1">

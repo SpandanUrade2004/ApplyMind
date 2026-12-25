@@ -66,6 +66,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@fontsource-variable/anek-latin':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@playwright/test':
         specifier: ^1.66.0
         version: 1.66.0
@@ -261,6 +264,9 @@ packages:
   '@fluent/syntax@0.19.0':
     resolution: {integrity: sha512-5D2qVpZrgpjtqU4eNOcWGp1gnUCgjfM+vKGE2y03kKN6z5EBhtx0qdRFbg8QuNNj8wXNoX93KJoYb+NqoxswmQ==}
     engines: {node: '>=14.0.0', npm: '>=7.0.0'}
+
+  '@fontsource-variable/anek-latin@5.3.1':
+    resolution: {integrity: sha512-lDmFd9E4p4hd9d7gB/2MTGTHrXElLiT/uJQ/tVaBCGjA7A95l00i3DusqIStikvd+f7+J3cvwIMEwa1JXT51Yw==}
 
   '@fregante/relaxed-json@2.0.0':
     resolution: {integrity: sha512-PyUXQWB42s4jBli435TDiYuVsadwRHnMc27YaLouINktvTWsL3FcKrRMGawTayFk46X+n5bE23RjUTWQwrukWw==}
@@ -3260,6 +3266,8 @@ snapshots:
       '@noble/hashes': 2.5.1
 
   '@fluent/syntax@0.19.0': {}
+
+  '@fontsource-variable/anek-latin@5.3.1': {}
 
   '@fregante/relaxed-json@2.0.0': {}
 

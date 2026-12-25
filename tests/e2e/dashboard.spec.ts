@@ -35,7 +35,7 @@ test('Tracker views and Answer bank editing', async ({ extPage }, info) => {
   await extPage.getByLabel('Filter by status').selectOption('interview');
   await expect(extPage.locator('tbody tr')).toHaveCount(1);
   await extPage.getByLabel('Filter by status').selectOption('');
-  await extPage.getByRole('button', { name: 'Kanban' }).click();
+  await extPage.getByRole('radio', { name: 'Kanban' }).check();
   const applied = extPage.getByRole('region', { name: 'applied' });
   await expect(applied.locator('article')).toHaveCount(1);
   await applied.locator('article').getByLabel('Status').selectOption('offer');

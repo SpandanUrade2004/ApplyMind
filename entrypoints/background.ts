@@ -299,7 +299,7 @@ async function setBadge(tabId: number, counts: FillCounts | null, problem?: stri
   const title = problem ?? (counts?.total ? `${APP_NAME}: ${summarizeCounts(counts)}` : APP_NAME);
   try {
     await browser.action.setBadgeText({ tabId, text });
-    await browser.action.setBadgeBackgroundColor({ tabId, color: text === '✓' ? '#16a34a' : '#dc2626' });
+    await browser.action.setBadgeBackgroundColor({ tabId, color: text === '✓' ? '#1c7a4d' : '#c2342c' });
     await browser.action.setTitle({ tabId, title });
   } catch (e) {
     debug('badge', e); // the tab was closed meanwhile

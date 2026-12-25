@@ -1,13 +1,15 @@
 // Side panel: the pinned job description, its track, match score, matched skills and skills to learn (section 11).
 import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ClipboardPaste, Loader2, PinOff, RefreshCw } from 'lucide-react';
+import { ClipboardPaste, PinOff, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge } from '@/components/ui/card';
+import { Loading } from '@/components/ui/feedback';
 import { Select, Textarea } from '@/components/ui/form';
 import { TRACKS } from '@/lib/constants';
 import { db, getProfile } from '@/lib/db';
 import { freshPin, scoreFor } from '@/lib/jdUse';
+import { trackLabel } from '@/lib/labels';
 import { sendMessage, type PinResult } from '@/lib/messages';
 
 export function JdCard({ pinning, onPinResult }: { pinning: boolean; onPinResult: (r: PinResult) => void }) {
@@ -28,7 +30,7 @@ export function JdCard({ pinning, onPinResult }: { pinning: boolean; onPinResult
   };
 
   return (
-    <section className="flex flex-col gap-2 rounded-md border p-3 text-sm" aria-label="Job description">
+    <section className="flex flex-col gap-2 rounded-md border bg-surface p-3 text-sm" aria-label="Job description">
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-medium">Job description</h2>
         {pin ? (
@@ -39,9 +41,7 @@ export function JdCard({ pinning, onPinResult }: { pinning: boolean; onPinResult
       </div>
 
       {pinning || busy ? (
-        <p className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="size-3 animate-spin" /> Reading the skills it asks for…
-        </p>
+        <Loading className="text-xs">Reading the skills it asks for…</Loading>
       ) : null}
 
       {pin ? (
@@ -67,7 +67,7 @@ export function JdCard({ pinning, onPinResult }: { pinning: boolean; onPinResult
               <option value="">All profile items</option>
               {TRACKS.map((t) => (
                 <option key={t} value={t}>
-                  {t}
+                  {trackLabel(t)}
                 </option>
               ))}
             </Select>
@@ -83,7 +83,7 @@ export function JdCard({ pinning, onPinResult }: { pinning: boolean; onPinResult
                   <div className="text-xs font-medium">You have</div>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {match.matched.map((k) => (
-                      <Badge key={k} className="border-green-300 text-green-800" title={match.matchedAs[k] ? `as ${match.matchedAs[k]}` : undefined}>
+                      <Badge key={k} tone="filled" title={match.matchedAs[k] ? `as ${match.matchedAs[k]}` : undefined}>
                         {k}
                         {match.matchedAs[k] ? ` (${match.matchedAs[k]})` : ''}
                       </Badge>

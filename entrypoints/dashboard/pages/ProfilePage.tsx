@@ -5,13 +5,15 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { AlertTriangle, FileText, FileUp, Loader2, Plus, Save, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/dialog';
+import { EmptyState } from '@/components/ui/feedback';
 import { Field, Input, Select } from '@/components/ui/form';
-import { TRACKS } from '@/lib/constants';
 import { db, getProfile, saveProfile } from '@/lib/db';
+import { educationLevelLabel, profilePathLabel, workModeLabel } from '@/lib/labels';
 import { findProfileTodos, parseProfileJson, validateProfile } from '@/lib/profile';
 import { sendMessage } from '@/lib/messages';
 import { mergeResume, type MergeReport } from '@/lib/resume';
-import { ExperienceEditor, OtherEditor, ProjectEditor } from './ProfileSections';
+import { ExperienceEditor, OtherEditor, ProjectEditor, TrackPicker } from './ProfileSections';
 import type { EducationEntry, Profile, SkillEntry, WorkMode } from '@/lib/types';
 
 const EMPTY_PROFILE: Profile = {
@@ -48,6 +50,7 @@ export function ProfilePage() {
   const pdfRef = useRef<HTMLInputElement>(null);
   const [resume, setResume] = useState<{ report: MergeReport; dropped: number } | null>(null);
   const [reading, setReading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (stored && !draft) {
@@ -174,20 +177,19 @@ export function ProfilePage() {
     return (
       <div className="flex flex-col gap-4">
         <h1 className="text-2xl font-semibold">Profile</h1>
-        <p className="text-sm text-muted-foreground">
-          No profile yet. Import <code>data/profile.local.json</code> or start from an empty profile.
-        </p>
-        <div className="flex gap-2">
-          {importButton}
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setDraft(EMPTY_PROFILE);
-            }}
-          >
-            Start empty
-          </Button>
-        </div>
+        <EmptyState
+          title="No profile yet"
+          action={
+            <>
+              {importButton}
+              <Button variant="ghost" onClick={() => setDraft(EMPTY_PROFILE)}>
+                Start empty
+              </Button>
+            </>
+          }
+        >
+          Forms are filled from your profile. Import your resume as a PDF, a profile file, or start from an empty one.
+        </EmptyState>
         {resumeReview}
         {errors.length ? <ErrorList errors={errors} /> : null}
       </div>
@@ -232,7 +234,7 @@ export function ProfilePage() {
           </div>
           <ul className="mt-2 list-inside list-disc text-xs">
             {todos.map((t) => (
-              <li key={t}>{t}</li>
+              <li key={t}>{profilePathLabel(t)}</li>
             ))}
           </ul>
           <p className="mt-2 text-xs">Fields left as TODO are never filled into forms.</p>
@@ -295,7 +297,7 @@ export function ProfilePage() {
                 <Select value={e.level} onChange={(ev) => setEdu(i, { level: ev.target.value as EducationEntry['level'] })}>
                   {(['class10', 'class12', 'diploma', 'ug', 'pg'] as const).map((l) => (
                     <option key={l} value={l}>
-                      {l}
+                      {educationLevelLabel(l)}
                     </option>
                   ))}
                 </Select>
@@ -318,17 +320,19 @@ export function ProfilePage() {
               <Field label="End year">
                 <Input type="number" value={e.endYear} onChange={(ev) => setEdu(i, { endYear: Number(ev.target.value) })} />
               </Field>
-              <Field label="Score">
+              <Field label="Score" group>
                 <div className="flex gap-1">
                   <Input
                     type="number"
                     step="0.01"
+                    aria-label="Score"
                     value={e.score.value}
                     onChange={(ev) => setEdu(i, { score: { ...e.score, value: Number(ev.target.value) } })}
                   />
                   <Input
                     type="number"
-                    title="out of"
+                    aria-label="Out of"
+                    title="Out of"
                     value={e.score.outOf}
                     onChange={(ev) => setEdu(i, { score: { ...e.score, outOf: Number(ev.target.value) } })}
                   />
@@ -423,7 +427,7 @@ export function ProfilePage() {
                       setSd({ workModes: e.target.checked ? [...sd.workModes, m] : sd.workModes.filter((x) => x !== m) })
                     }
                   />
-                  {m}
+                  {workModeLabel(m)}
                 </label>
               ))}
             </div>
@@ -439,7 +443,7 @@ export function ProfilePage() {
         <CardHeader className="flex-row items-center justify-between">
           <div>
             <CardTitle>Skills</CardTitle>
-            <CardDescription>Aliases and tracks are comma-separated. Tracks: {TRACKS.join(', ')}.</CardDescription>
+            <CardDescription>Aliases are comma-separated. A skill without a track counts for all of them.</CardDescription>
           </div>
           <Button
             size="sm"
@@ -452,11 +456,11 @@ export function ProfilePage() {
         <CardContent className="flex flex-col gap-2">
           {draft.skills.length === 0 ? <p className="text-sm text-muted-foreground">No skills yet.</p> : null}
           {draft.skills.map((s, i) => (
-            <div key={i} className="grid grid-cols-[1fr_1.5fr_1fr_1.5fr_auto] gap-2">
-              <Input placeholder="Name" value={s.name} onChange={(e) => setSkill(i, { name: e.target.value })} />
-              <Input placeholder="Aliases" value={s.aliases.join(', ')} onChange={(e) => setSkill(i, { aliases: splitList(e.target.value) })} />
-              <Input placeholder="Group" value={s.group} onChange={(e) => setSkill(i, { group: e.target.value })} />
-              <Input placeholder="Tracks" value={s.tracks.join(', ')} onChange={(e) => setSkill(i, { tracks: splitList(e.target.value) })} />
+            <div key={i} className="grid grid-cols-[1fr_1.2fr_1fr_auto_auto] items-center gap-2">
+              <Input placeholder="Name" aria-label="Skill" value={s.name} onChange={(e) => setSkill(i, { name: e.target.value })} />
+              <Input placeholder="Aliases" aria-label="Aliases" value={s.aliases.join(', ')} onChange={(e) => setSkill(i, { aliases: splitList(e.target.value) })} />
+              <Input placeholder="Group" aria-label="Group" value={s.group} onChange={(e) => setSkill(i, { group: e.target.value })} />
+              <TrackPicker label={`Tracks for ${s.name || `skill ${i + 1}`}`} value={s.tracks} onChange={(tracks) => setSkill(i, { tracks })} />
               <Button
                 variant="ghost"
                 size="icon"
@@ -476,16 +480,8 @@ export function ProfilePage() {
 
       <div className="flex justify-end gap-2">
         <Button
-          variant="ghost"
-          className="text-red-700"
-          onClick={() => {
-            if (confirm('Delete the stored profile from this browser? This cannot be undone.')) {
-              void db.profile.delete('me').then(() => {
-                setDraft(null);
-                setNotice(null);
-              });
-            }
-          }}
+          variant="destructive-quiet"
+          onClick={() => setDeleting(true)}
         >
           Delete profile
         </Button>
@@ -493,6 +489,20 @@ export function ProfilePage() {
           <Save /> Save
         </Button>
       </div>
+      <ConfirmDialog
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        onConfirm={() =>
+          void db.profile.delete('me').then(() => {
+            setDraft(null);
+            setNotice(null);
+          })
+        }
+        title="Delete your profile?"
+        confirmLabel="Delete profile"
+      >
+        It is deleted from this browser. This cannot be undone.
+      </ConfirmDialog>
     </div>
   );
 }

@@ -24,6 +24,8 @@ const EXTENSION_KEY =
 // See https://wxt.dev/api/reference/wxt/interfaces/inlineconfig.html
 export default defineConfig({
   modules: ['@wxt-dev/module-react'],
+  // Browser tests build into their own folder, so they never replace the build that is loaded in Chrome.
+  ...(process.env.APPLYMIND_OUT ? { outDirTemplate: process.env.APPLYMIND_OUT } : {}),
   hooks: {
     'build:publicAssets': (_wxt, files) => {
       const dir = ortDistDir();

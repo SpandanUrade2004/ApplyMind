@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { Download, Trash2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/dialog';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { buildBackup, mergeSettings, parseBackup, restoreTables, type Counts } from '@/lib/backup';
 import { downloadBlob } from '@/lib/download';
@@ -85,11 +86,8 @@ export function BackupCard({ onRestored }: { onRestored: (s: Settings) => void }
 /** Settings → Clear all data: every table, settings and keys, after a clear confirmation. */
 export function ClearDataCard({ onCleared }: { onCleared: () => void }) {
   const [msg, setMsg] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
   async function clearAll() {
-    const ok = window.confirm(
-      'Delete everything ApplyMind stores in this browser?\n\nYour profile, answer bank, applications, resumes, the request log and all settings, including API keys, will be deleted. This cannot be undone.\n\nExport a backup first if you may want it back.',
-    );
-    if (!ok) return;
     await db.transaction('rw', TABLE_NAMES.map((t) => db.table(t)), async () => {
       for (const t of TABLE_NAMES) await db.table(t).clear();
     });
@@ -100,16 +98,23 @@ export function ClearDataCard({ onCleared }: { onCleared: () => void }) {
     onCleared();
   }
   return (
-    <Card className="border-red-200">
+    <Card>
       <CardHeader>
         <CardTitle>Clear all data</CardTitle>
         <CardDescription>Deletes everything ApplyMind stores in this browser, including API keys. Export a backup first.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        <Button variant="outline" className="self-start border-red-300 text-red-700" onClick={() => void clearAll()}>
+        <Button variant="outline" className="self-start text-needs" onClick={() => setAsking(true)}>
           <Trash2 /> Clear all data
         </Button>
         {msg ? <Alert variant="success">{msg}</Alert> : null}
+        <ConfirmDialog open={asking} onClose={() => setAsking(false)} onConfirm={() => void clearAll()} title="Delete everything?" confirmLabel="Delete everything">
+          <p>
+            Your profile, answer bank, applications, resumes, the request log and all settings, including API keys, will be
+            deleted from this browser. This cannot be undone.
+          </p>
+          <p className="mt-2">Export a backup first if you may want it back.</p>
+        </ConfirmDialog>
       </CardContent>
     </Card>
   );

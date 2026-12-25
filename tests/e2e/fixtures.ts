@@ -1,11 +1,11 @@
-// Loads the built extension (.output/chrome-mv3) into Chromium and serves saved form pages at their real
+// Loads the built extension (.output/chrome-mv3-test from `pnpm test:e2e`) into Chromium and serves saved form pages at their real
 // URLs (so the content script matches), with every other network request blocked.
 import { test as base, chromium, type BrowserContext, type Page, type Worker } from '@playwright/test';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { prepareFixtureHtml } from '../fixtures/prepare';
 
-export const EXTENSION_PATH = path.resolve('.output/chrome-mv3');
+export const EXTENSION_PATH = path.resolve('.output', process.env.APPLYMIND_OUT ?? 'chrome-mv3');
 
 /** Fixture folder → URL the page is served at (must match TARGET_SITE_MATCHES). */
 export const SITE_URLS: Record<string, string> = {

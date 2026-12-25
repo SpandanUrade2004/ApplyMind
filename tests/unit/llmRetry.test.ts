@@ -29,7 +29,7 @@ const settings: Settings = {
   enabledSites: [],
   disabledFields: {},
   assistMode: true,
-  zdrOnly: false,
+  zdrOnly: false, theme: 'system',
 };
 const input = { fields: [], allowedTypes: ['unknown'] };
 const GOOD = JSON.stringify({ fields: [] });

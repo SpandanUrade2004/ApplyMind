@@ -15,10 +15,11 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "postinstall": "wxt prepare",
-    "test:e2e": "wxt build && playwright test",
-    "test:embed": "wxt build && EMBED_E2E=1 playwright test tests/e2e/embed.spec.ts",
+    "test:e2e": "export APPLYMIND_OUT=chrome-mv3-test; wxt build && playwright test",
+    "test:embed": "export APPLYMIND_OUT=chrome-mv3-test; wxt build && EMBED_E2E=1 playwright test tests/e2e/embed.spec.ts",
     "test:models": "node scripts/test-models.mjs",
-    "demo": "wxt build && playwright test -c scripts/demo/playwright.config.ts",
+    "icons": "node scripts/make-icons.mjs",
+    "demo": "export APPLYMIND_OUT=chrome-mv3-test; wxt build && playwright test -c scripts/demo/playwright.config.ts",
     "probe:speed": "MODEL_PROBE=1 vitest run tests/model-cases/speed.probe.test.ts"
   },
   "dependencies": {
@@ -43,6 +44,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@fontsource-variable/anek-latin": "^5.3.1",
     "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.3.5",
     "@types/jsdom": "^30.0.0",

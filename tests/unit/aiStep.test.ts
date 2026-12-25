@@ -144,7 +144,7 @@ describe('runTask', () => {
     enabledSites: [],
     disabledFields: {},
     assistMode: true,
-    zdrOnly: false,
+    zdrOnly: false, theme: 'system',
   };
   const input = {
     // An old answer that still carries identity details must be redacted before sending.
@@ -219,7 +219,7 @@ describe('speedOptions', () => {
   it("falls back from 'minimal' to 'low' when only 'minimal' is rejected", async () => {
     const settings: Settings = {
       provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'k', autoFillThreshold: 0.85, suggestThreshold: 0.7,
-      llmConfidenceThreshold: 0.8, enabledSites: [], disabledFields: {}, assistMode: true, zdrOnly: false,
+      llmConfidenceThreshold: 0.8, enabledSites: [], disabledFields: {}, assistMode: true, zdrOnly: false, theme: 'system',
     };
     const levels: unknown[] = [];
     const model = new MockLanguageModelV4({
@@ -245,7 +245,7 @@ describe('speedOptions', () => {
   it('retries without the setting if the model rejects it', async () => {
     const settings: Settings = {
       provider: 'gemini', model: 'gemini-3.5-flash', apiKey: 'k', autoFillThreshold: 0.85, suggestThreshold: 0.7,
-      llmConfidenceThreshold: 0.8, enabledSites: [], disabledFields: {}, assistMode: true, zdrOnly: false,
+      llmConfidenceThreshold: 0.8, enabledSites: [], disabledFields: {}, assistMode: true, zdrOnly: false, theme: 'system',
     };
     let calls = 0;
     const model = new MockLanguageModelV4({
@@ -387,7 +387,7 @@ describe('answers that are only partly valid', () => {
   ];
   const settings: Settings = {
     provider: 'custom', model: 'm', apiKey: 'k', autoFillThreshold: 0.85, suggestThreshold: 0.7,
-    llmConfidenceThreshold: 0.8, enabledSites: [], disabledFields: {}, assistMode: true, zdrOnly: false,
+    llmConfidenceThreshold: 0.8, enabledSites: [], disabledFields: {}, assistMode: true, zdrOnly: false, theme: 'system',
   };
   const reply = (o: unknown) => ({
     content: [{ type: 'text' as const, text: JSON.stringify(o) }],
@@ -489,7 +489,7 @@ describe('a draft with an invented skill', () => {
   const fields = [f('why', 'Why do you want to join us?', 'textarea')];
   const settings: Settings = {
     provider: 'custom', model: 'm', apiKey: 'k', fallbackModel: 'other', autoFillThreshold: 0.85, suggestThreshold: 0.7,
-    llmConfidenceThreshold: 0.8, enabledSites: [], disabledFields: {}, assistMode: true, zdrOnly: false,
+    llmConfidenceThreshold: 0.8, enabledSites: [], disabledFields: {}, assistMode: true, zdrOnly: false, theme: 'system',
   };
   const run = async (texts: string[]) => {
     let i = 0;

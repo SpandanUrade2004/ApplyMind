@@ -4,10 +4,12 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Combine, Loader2, Lock, LockOpen, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, Badge } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/feedback';
 import { Input, Textarea } from '@/components/ui/form';
 import { editAnswer, mergeAnswers, mergeWarnings, searchAnswers } from '@/lib/answerBank';
 import { usableAnswer } from '@/lib/bank';
 import { db, getProfile } from '@/lib/db';
+import { answerTypeLabel, fieldTypeLabel } from '@/lib/labels';
 import { sendMessage } from '@/lib/messages';
 import { makeRedactor } from '@/lib/redact';
 import type { Answer } from '@/lib/types';
@@ -76,7 +78,7 @@ export function AnswerBankPage() {
       {all.length ? <Input placeholder="Search questions and answers" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Search answers" /> : null}
 
       {picked.length > 1 ? (
-        <div className="flex flex-col gap-2 rounded-md border bg-muted/50 p-3 text-sm" role="region" aria-label="Merge">
+        <div className="flex flex-col gap-2 rounded-md border bg-muted p-3 text-sm" role="region" aria-label="Merge">
           <div className="font-medium">Merge {picked.length} answers — keep the answer of:</div>
           {picked.map((a) => (
             <label key={a.id} className="flex items-start gap-2">
@@ -106,7 +108,7 @@ export function AnswerBankPage() {
         <p className="text-xs text-muted-foreground">Select one more answer that asks the same thing to merge them.</p>
       ) : null}
 
-      {all.length === 0 ? <p className="text-sm">No answers yet. Fill a form, answer a question, then submit or press Save answers.</p> : null}
+      {answers && all.length === 0 ? <EmptyState title="No answers yet">Fill a form, answer a question, then submit or press Save answers.</EmptyState> : null}
       {all.length > 0 && shown.length === 0 ? <p className="text-sm">No answers match “{query}”.</p> : null}
       <ul className="flex flex-col gap-2">
         {shown.map((a) => (
@@ -138,7 +140,7 @@ function AnswerRow({ a, selected, onSelect, onMessage }: { a: Answer; selected: 
   }
 
   return (
-    <li className={cn('flex items-start gap-3 rounded-md border px-3 py-2 text-sm', selected && 'ring-2 ring-ring')}>
+    <li className={cn('flex items-start gap-3 rounded-md border bg-surface px-3 py-2 text-sm', selected && 'ring-2 ring-ring')}>
       <input type="checkbox" checked={selected} onChange={onSelect} className="mt-1" aria-label={`Select “${a.question}” to merge`} />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         {editing ? (
@@ -171,9 +173,9 @@ function AnswerRow({ a, selected, onSelect, onMessage }: { a: Answer; selected: 
           </>
         )}
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <Badge>{a.fieldType}</Badge>
-          <Badge>{a.type}</Badge>
-          {usableAnswer(a) ? null : <Badge>not embedded yet</Badge>}
+          <Badge>{fieldTypeLabel(a.fieldType)}</Badge>
+          <Badge>{answerTypeLabel(a.type)}</Badge>
+          {usableAnswer(a) ? null : <Badge tone="quiet">not matched by meaning yet</Badge>}
           <span>
             used {a.timesUsed}× · {a.sourceSite} · {new Date(a.lastUsed).toLocaleDateString()}
           </span>

@@ -4,11 +4,13 @@ import { useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { BellRing, ExternalLink, FileText, KanbanSquare, Rows3, StickyNote, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Alert, Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input, Select, Textarea } from '@/components/ui/form';
+import { Alert, Badge, Card, CardContent, CardDescription, CardHeader, CardTitle, type Tone } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/feedback';
+import { Input, Segmented, Select, Textarea } from '@/components/ui/form';
 import { dueFollowUps, filterApps, fromDateInput, toDateInput, type AppFilter } from '@/lib/applications';
 import { TRACKS } from '@/lib/constants';
 import { db } from '@/lib/db';
+import { statusLabel, trackLabel } from '@/lib/labels';
 import { formatDuration, mvpGate, MVP_APPLICATIONS, MVP_MEDIAN_SEC } from '@/lib/metrics';
 import { appStatusSchema } from '@/lib/schemas';
 import type { Application, AppStatus } from '@/lib/types';
@@ -16,14 +18,14 @@ import { deleteApplication } from '@/lib/undo';
 import { cn } from '@/lib/utils';
 
 const STATUSES = appStatusSchema.options;
-const STATUS_STYLE: Record<AppStatus, string> = {
-  applied: 'border-blue-300 text-blue-800',
-  assessment: 'border-violet-300 text-violet-800',
-  interview: 'border-amber-300 text-amber-800',
-  offer: 'border-green-400 text-green-800',
-  rejected: 'border-red-300 text-red-800',
-  ghosted: 'border-border text-muted-foreground',
-  withdrawn: 'border-border text-muted-foreground',
+const STATUS_TONE: Record<AppStatus, Tone> = {
+  applied: 'ink',
+  assessment: 'ink',
+  interview: 'check',
+  offer: 'filled',
+  rejected: 'needs',
+  ghosted: 'quiet',
+  withdrawn: 'quiet',
 };
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 const set = (id: string, patch: Partial<Application>) => void db.applications.update(id, patch);
@@ -42,21 +44,22 @@ export function TrackerPage() {
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-2xl font-semibold">Tracker</h1>
-        <div className="flex gap-1" role="group" aria-label="View">
-          <Button size="sm" variant={view === 'table' ? 'secondary' : 'ghost'} onClick={() => setView('table')} aria-pressed={view === 'table'}>
-            <Rows3 /> Table
-          </Button>
-          <Button size="sm" variant={view === 'kanban' ? 'secondary' : 'ghost'} onClick={() => setView('kanban')} aria-pressed={view === 'kanban'}>
-            <KanbanSquare /> Kanban
-          </Button>
-        </div>
+        <Segmented
+          label="View"
+          options={[
+            { value: 'table', label: 'Table', icon: <Rows3 /> },
+            { value: 'kanban', label: 'Kanban', icon: <KanbanSquare /> },
+          ]}
+          value={view}
+          onChange={setView}
+        />
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle>MVP gate</CardTitle>
+          <CardTitle>Your fill time</CardTitle>
           <CardDescription>
-            {MVP_APPLICATIONS} real applications with a median fill time under {MVP_MEDIAN_SEC / 60} minutes, timed from the
+            The goal: {MVP_APPLICATIONS} real applications with a median fill time under {MVP_MEDIAN_SEC / 60} minutes, timed from the
             first Fill click to submit. Delete test entries so they do not count.
           </CardDescription>
         </CardHeader>
@@ -64,7 +67,7 @@ export function TrackerPage() {
           <Stat label="Applications" value={`${gate.applications} / ${MVP_APPLICATIONS}`} />
           <Stat label="Median fill time" value={gate.medianSec === undefined ? '—' : formatDuration(gate.medianSec)} />
           <Stat label="Auto-fill rate" value={gate.autoFillRate === undefined ? '—' : pct(gate.autoFillRate)} />
-          <Stat label="Status" value={gate.passed ? 'Passed' : 'In progress'} />
+          <Stat label="Goal" value={gate.passed ? 'Reached' : 'In progress'} />
         </CardContent>
       </Card>
 
@@ -88,7 +91,7 @@ export function TrackerPage() {
             <option value="">All statuses</option>
             {STATUSES.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {statusLabel(s)}
               </option>
             ))}
           </Select>
@@ -104,7 +107,7 @@ export function TrackerPage() {
             <option value="">All tracks</option>
             {TRACKS.map((t) => (
               <option key={t} value={t}>
-                {t}
+                {trackLabel(t)}
               </option>
             ))}
           </Select>
@@ -113,10 +116,10 @@ export function TrackerPage() {
           </span>
         </div>
       ) : (
-        <p className="text-sm">
-          No applications yet. Click Fill on a form, then submit it yourself: it is logged here. If a site’s submit button is
-          not recognised, use “Mark as applied” in the side panel.
-        </p>
+        <EmptyState title="No applications yet">
+          Click Fill on a form, then submit it yourself: it is logged here. If a site’s submit button is not recognised, use
+          “Mark as applied” in the side panel.
+        </EmptyState>
       )}
 
       {view === 'table' ? <Table apps={shown} /> : <Kanban apps={shown} />}
@@ -138,7 +141,7 @@ function StatusSelect({ app, className }: { app: Application; className?: string
     <Select className={cn('w-32', className)} value={app.status} aria-label="Status" onChange={(e) => set(app.id, { status: e.target.value as AppStatus })}>
       {STATUSES.map((s) => (
         <option key={s} value={s}>
-          {s}
+          {statusLabel(s)}
         </option>
       ))}
     </Select>
@@ -148,9 +151,9 @@ function StatusSelect({ app, className }: { app: Application; className?: string
 function Table({ apps }: { apps: Application[] }) {
   if (!apps.length) return null;
   return (
-    <div className="overflow-x-auto rounded-md border">
+    <div className="overflow-x-auto rounded-md border bg-surface">
       <table className="w-full text-left text-sm">
-        <thead className="bg-muted/50 text-xs text-muted-foreground">
+        <thead className="bg-muted text-xs text-muted-foreground">
           <tr>
             <th className="px-3 py-2 font-normal">Company / role</th>
             <th className="px-3 py-2 font-normal">Status</th>
@@ -180,17 +183,17 @@ function Row({ app }: { app: Application }) {
       <tr className="border-t align-top">
         <td className="px-3 py-2">
           {/* Saved on blur: names read from the page can be wrong or missing. */}
-          <Input key={`c-${app.company}`} defaultValue={app.company} placeholder="Company" aria-label="Company" className="mb-1 h-8" onBlur={(e) => set(app.id, { company: e.target.value.trim() })} />
-          <Input key={`r-${app.role}`} defaultValue={app.role} placeholder="Role" aria-label="Role" className="h-8" onBlur={(e) => set(app.id, { role: e.target.value.trim() })} />
+          <Input key={`c-${app.company}`} defaultValue={app.company} placeholder="Company" aria-label="Company" className="mb-1 h-8 min-w-28" onBlur={(e) => set(app.id, { company: e.target.value.trim() })} />
+          <Input key={`r-${app.role}`} defaultValue={app.role} placeholder="Role" aria-label="Role" className="h-8 min-w-28" onBlur={(e) => set(app.id, { role: e.target.value.trim() })} />
           <div className="mt-1 text-xs text-muted-foreground">{app.site}</div>
         </td>
         <td className="px-3 py-2">
           <StatusSelect app={app} />
           <Select className="mt-1 h-8 w-32 text-xs" aria-label="Track" value={app.track ?? ''} onChange={(e) => set(app.id, { track: e.target.value || undefined })}>
-            <option value="">no track</option>
+            <option value="">No track</option>
             {TRACKS.map((t) => (
               <option key={t} value={t}>
-                {t}
+                {trackLabel(t)}
               </option>
             ))}
           </Select>
@@ -229,7 +232,7 @@ function Row({ app }: { app: Application }) {
             {app.jdText ? (
               <details className="mt-2 text-xs">
                 <summary className="cursor-pointer text-muted-foreground">Job description</summary>
-                <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 font-sans">{app.jdText}</pre>
+                <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap rounded-sm bg-muted p-2 font-sans">{app.jdText}</pre>
               </details>
             ) : null}
           </td>
@@ -249,8 +252,8 @@ function Kanban({ apps }: { apps: Application[] }) {
         return (
           <section
             key={status}
-            aria-label={status}
-            className={cn('flex w-56 shrink-0 flex-col gap-2 rounded-md border bg-muted/40 p-2', over === status && 'ring-2 ring-ring')}
+            aria-label={statusLabel(status)}
+            className={cn('flex w-56 shrink-0 flex-col gap-2 rounded-md bg-muted p-2', over === status && 'ring-2 ring-ring')}
             onDragOver={(e) => {
               e.preventDefault();
               setOver(status);
@@ -263,14 +266,14 @@ function Kanban({ apps }: { apps: Application[] }) {
             }}
           >
             <h2 className="flex items-center justify-between px-1 text-sm font-medium">
-              {status} <Badge className={STATUS_STYLE[status]}>{col.length}</Badge>
+              {statusLabel(status)} <Badge tone={STATUS_TONE[status]}>{col.length}</Badge>
             </h2>
             {col.map((a) => (
               <article
                 key={a.id}
                 draggable
                 onDragStart={(e) => e.dataTransfer.setData('text/plain', a.id)}
-                className="flex cursor-grab flex-col gap-1 rounded-md border bg-background p-2 text-xs shadow-xs"
+                className="flex cursor-grab flex-col gap-1 rounded-md border bg-surface p-2 text-xs"
               >
                 <div className="text-sm font-medium">{a.role || '(role)'}</div>
                 <div>{a.company || a.site}</div>

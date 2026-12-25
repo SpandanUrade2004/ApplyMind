@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
 import { LayoutDashboard, Loader2, PanelRight, RotateCcw, Wand2 } from 'lucide-react';
+import { FormStrip } from '@/components/FormStrip';
 import { Button } from '@/components/ui/button';
-import { APP_NAME, KEY_OPTIONAL_PROVIDERS, PROVIDER_LABELS } from '@/lib/constants';
+import { Wordmark } from '@/components/Wordmark';
+import { KEY_OPTIONAL_PROVIDERS, PROVIDER_LABELS } from '@/lib/constants';
 import { summarizeCounts as summary } from '@/lib/matcher';
-import { revertMessage, sendMessage } from '@/lib/messages';
+import { fillStateKey, revertMessage, sendMessage, type TabFillState } from '@/lib/messages';
 import { getSettings } from '@/lib/settings';
 import type { Settings } from '@/lib/types';
 
@@ -13,9 +15,20 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
+  const [state, setState] = useState<TabFillState | null>(null);
+
   useEffect(() => {
     void getSettings().then(setSettings);
+    void loadState();
   }, []);
+
+  /** The last fill on this tab, for the strip. */
+  async function loadState() {
+    const id = await activeTabId();
+    if (id === undefined) return;
+    const key = fillStateKey(id);
+    setState(((await browser.storage.session.get(key))[key] as TabFillState | undefined) ?? null);
+  }
 
   async function activeTabId(): Promise<number | undefined> {
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
@@ -28,6 +41,7 @@ export default function App() {
     try {
       const res = await sendMessage('fillTab', { tabId: await activeTabId() });
       setStatus(res.ok ? { kind: 'ok', text: res.aiNote ?? summary(res.counts) } : { kind: 'error', text: res.error });
+      await loadState();
     } catch (e) {
       setStatus({ kind: 'error', text: (e as Error).message });
     } finally {
@@ -38,6 +52,7 @@ export default function App() {
   async function revert() {
     const res = await sendMessage('revertTab', { tabId: await activeTabId() });
     setStatus(res.ok ? { kind: 'ok', text: revertMessage(res) } : { kind: 'error', text: res.error });
+    if (res.ok) setState(null);
   }
 
   async function openSidePanel() {
@@ -61,13 +76,14 @@ export default function App() {
   return (
     <div className="flex w-72 flex-col gap-3 p-4">
       <div>
-        <h1 className="text-lg font-semibold">{APP_NAME}</h1>
-        <p className="text-xs text-muted-foreground">
+        <Wordmark />
+        <p className="mt-1.5 text-xs text-muted-foreground">
           {configured
             ? `AI: ${PROVIDER_LABELS[settings.provider]} · ${settings.model}`
             : 'AI not set up yet. Open the dashboard → Settings.'}
         </p>
       </div>
+      {state?.items.length ? <FormStrip fields={state.items.map((i) => ({ id: i.fieldId, label: i.label, status: i.status }))} /> : null}
       <div className="flex gap-2">
         <Button className="flex-1" onClick={() => void fill()} disabled={busy}>
           {busy ? <Loader2 className="animate-spin" /> : <Wand2 />} Fill this form
@@ -76,14 +92,14 @@ export default function App() {
           <RotateCcw />
         </Button>
       </div>
-      {status ? <p className={status.kind === 'error' ? 'text-xs text-red-700' : 'text-xs'}>{status.text}</p> : null}
+      {status ? <p className={status.kind === 'error' ? 'text-xs text-needs' : 'text-xs'}>{status.text}</p> : null}
       <Button variant="outline" onClick={() => void openSidePanel()}>
         <PanelRight /> Open side panel
       </Button>
       <Button variant="outline" onClick={() => void openDashboard()}>
         <LayoutDashboard /> Open dashboard
       </Button>
-      <p className="text-[11px] text-muted-foreground">You always click Submit yourself.</p>
+      <p className="text-xs text-muted-foreground">You always click Submit yourself.</p>
     </div>
   );
 }

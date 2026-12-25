@@ -4,15 +4,22 @@ import { useEffect, useState } from 'react';
 import { Eye, EyeOff, Loader2, PlugZap, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Field, Input, Select } from '@/components/ui/form';
+import { Field, Input, Segmented, Select, Switch } from '@/components/ui/form';
 import { browser } from 'wxt/browser';
 import { DEFAULT_CUSTOM_BASE_URL, KEY_OPTIONAL_PROVIDERS, PROVIDER_LABELS, PROVIDER_MODEL_HINTS, type ProviderId } from '@/lib/constants';
 import { checkCustomBaseUrl } from '@/lib/customServer';
 import { sendMessage, type TestConnectionResult } from '@/lib/messages';
 import { providersWithKey, switchProvider } from '@/lib/providerSetup';
 import { getSettings, saveSettings } from '@/lib/settings';
-import type { Settings } from '@/lib/types';
+import { applyTheme } from '@/lib/theme';
+import type { Settings, Theme } from '@/lib/types';
 import { BackupCard, ClearDataCard } from './BackupCard';
+
+const THEMES = [
+  { value: 'system', label: 'Same as system' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+] as const;
 
 export function SettingsPage() {
   const [s, setS] = useState<Settings | null>(null);
@@ -32,6 +39,13 @@ export function SettingsPage() {
     setS({ ...s, [key]: value });
     setSaved(false);
     setTest(null);
+  };
+
+  /** Applies and saves at once: it does not wait for the Save button, and leaves other unsaved edits alone. */
+  const changeTheme = (theme: Theme) => {
+    setS({ ...s, theme });
+    applyTheme(theme);
+    void saveSettings({ theme });
   };
 
   const withKey = providersWithKey(s);
@@ -106,6 +120,16 @@ export function SettingsPage() {
 
       <Card>
         <CardHeader>
+          <CardTitle>Appearance</CardTitle>
+          <CardDescription>For the dashboard, side panel and popup. Applies right away.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Segmented<Theme> label="Theme" options={THEMES} value={s.theme} onChange={changeTheme} />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle>AI provider</CardTitle>
           <CardDescription>
             Your key runs small fixed prompts only. Identity details (name, email, phone, address, links) are never sent.
@@ -117,7 +141,7 @@ export function SettingsPage() {
               {(Object.keys(PROVIDER_LABELS) as ProviderId[]).map((p) => (
                 <option key={p} value={p}>
                   {PROVIDER_LABELS[p]}
-                  {withKey.has(p) ? ' — key saved' : ''}
+                  {withKey.has(p) ? ' (key saved)' : ''}
                 </option>
               ))}
             </Select>
@@ -171,10 +195,12 @@ export function SettingsPage() {
             </div>
           </Field>
           {s.provider === 'openrouter' ? (
-            <label className="flex items-center gap-2 text-sm sm:col-span-2">
-              <input type="checkbox" checked={s.zdrOnly} onChange={(e) => update('zdrOnly', e.target.checked)} />
-              Only use OpenRouter providers that do not store or train on prompts (zero data retention)
-            </label>
+            <Switch
+              className="sm:col-span-2"
+              checked={s.zdrOnly}
+              onChange={(e) => update('zdrOnly', e.target.checked)}
+              label="Only use OpenRouter providers that do not store or train on prompts (zero data retention)"
+            />
           ) : null}
         </CardContent>
       </Card>
@@ -188,10 +214,12 @@ export function SettingsPage() {
           {threshold('autoFillThreshold', 'Auto-fill from answer bank', 'At or above: filled (green).')}
           {threshold('suggestThreshold', 'Suggest from answer bank', 'Between this and auto-fill: suggestion (yellow).')}
           {threshold('llmConfidenceThreshold', 'AI confidence', 'Below: highlighted for you to check.')}
-          <label className="flex items-center gap-2 text-sm sm:col-span-3">
-            <input type="checkbox" checked={s.assistMode} onChange={(e) => update('assistMode', e.target.checked)} />
-            Offer to fill new questions as they appear (after your first Fill on a form)
-          </label>
+          <Switch
+            className="sm:col-span-3"
+            checked={s.assistMode}
+            onChange={(e) => update('assistMode', e.target.checked)}
+            label="Offer to fill new questions as they appear (after your first Fill on a form)"
+          />
         </CardContent>
       </Card>
 

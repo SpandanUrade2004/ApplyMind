@@ -1,10 +1,13 @@
 // What was sent (section 13.6): every LLM request, exactly as sent after redaction.
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Badge } from '@/components/ui/card';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState } from '@/components/ui/feedback';
+import { PROVIDER_LABELS } from '@/lib/constants';
 import { db } from '@/lib/db';
 import { FAILURE_LABELS, HEALTH_WINDOW_MS, providerHealth } from '@/lib/health';
+import { taskLabel } from '@/lib/labels';
 
+const providerName = (id: string) => (id in PROVIDER_LABELS ? PROVIDER_LABELS[id as keyof typeof PROVIDER_LABELS] : id);
 const secs = (ms?: number) => (ms === undefined ? '—' : `${(ms / 1000).toFixed(1)} s`);
 
 function ProviderHealth() {
@@ -36,13 +39,13 @@ function ProviderHealth() {
             {rows.map((r) => (
               <tr key={`${r.provider}/${r.model}`} className="border-t">
                 <td className="py-1.5">
-                  {r.provider} · {r.model}
+                  {providerName(r.provider)} · {r.model}
                   {r.failures.length ? (
                     <div className="text-xs text-muted-foreground">Failed: {r.failures.map((f) => `${f.count} ${FAILURE_LABELS[f.reason]}`).join(', ')}</div>
                   ) : null}
                 </td>
                 <td>{r.requests}</td>
-                <td className={r.successRate < 0.8 ? 'text-red-700' : undefined}>{Math.round(r.successRate * 100)}%</td>
+                <td className={r.successRate < 0.8 ? 'text-needs' : undefined}>{Math.round(r.successRate * 100)}%</td>
                 <td>{secs(r.medianFirstChunkMs)}</td>
                 <td>{secs(r.medianDurationMs)}</td>
               </tr>
@@ -62,35 +65,35 @@ export function RequestLogPage() {
       <h1 className="text-2xl font-semibold">What was sent</h1>
       <p className="text-sm text-muted-foreground">Every AI request from this browser, newest first. API keys are never logged.</p>
       <ProviderHealth />
-      {entries?.length === 0 ? <p className="text-sm">Nothing sent yet.</p> : null}
+      {entries?.length === 0 ? <EmptyState title="Nothing sent yet">Every request to your AI provider will be listed here, word for word.</EmptyState> : null}
       <ul className="flex flex-col gap-2">
         {entries?.map((e) => (
-          <li key={e.id} className="rounded-md border">
+          <li key={e.id} className="rounded-md border bg-surface">
             <details>
               <summary className="flex cursor-pointer flex-wrap items-center gap-2 px-3 py-2 text-sm">
                 <span className="text-muted-foreground">{new Date(e.timestamp).toLocaleString()}</span>
-                <Badge>{e.task}</Badge>
+                <Badge>{taskLabel(e.task)}</Badge>
                 <span>
-                  {e.provider} · {e.model}
+                  {providerName(e.provider)} · {e.model}
                 </span>
                 <span className="text-muted-foreground">{e.durationMs} ms</span>
                 {e.cancelled ? (
-                  <Badge>cancelled</Badge>
+                  <Badge tone="quiet">cancelled</Badge>
                 ) : e.ok ? (
-                  <Badge className="border-green-300 text-green-800">ok</Badge>
+                  <Badge tone="filled">ok</Badge>
                 ) : (
-                  <Badge className="border-red-300 text-red-800">failed</Badge>
+                  <Badge tone="needs">failed</Badge>
                 )}
               </summary>
               <div className="grid gap-3 border-t p-3 text-xs">
-                {e.error ? <p className="whitespace-pre-wrap break-words text-red-700">{e.error}</p> : null}
+                {e.error ? <p className="whitespace-pre-wrap break-words text-needs">{e.error}</p> : null}
                 <div>
                   <div className="mb-1 font-medium">Prompt (v{e.promptVersion})</div>
-                  <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-muted p-2">{e.promptText}</pre>
+                  <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-sm bg-muted p-2">{e.promptText}</pre>
                 </div>
                 <div>
                   <div className="mb-1 font-medium">Response</div>
-                  <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded bg-muted p-2">{e.responseText || '—'}</pre>
+                  <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-sm bg-muted p-2">{e.responseText || '—'}</pre>
                 </div>
               </div>
             </details>

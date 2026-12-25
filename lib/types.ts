@@ -279,6 +279,8 @@ export interface ProviderSetup {
   fallbackModel?: string;
 }
 
+export type Theme = 'system' | 'light' | 'dark';
+
 export interface Settings {
   provider: ProviderId;
   model: string;
@@ -296,4 +298,5 @@ export interface Settings {
   disabledFields: Record<string, string[]>;
   assistMode: boolean;
   zdrOnly: boolean;
+  theme: Theme;
 }

@@ -1,9 +1,11 @@
 // Insights (section 13.5): applications per week, response rate by site and track, fill time, skills to learn.
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { EmptyState, Loading } from '@/components/ui/feedback';
 import { db } from '@/lib/db';
 import { headline, missingSkills, perWeek, responseRates, type Rate } from '@/lib/insights';
+import { trackLabel } from '@/lib/labels';
 import { formatDuration } from '@/lib/metrics';
 
 // One measure per chart, so one colour throughout: the app's primary.
@@ -16,7 +18,7 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 export function InsightsPage() {
   const apps = useLiveQuery(() => db.applications.toArray(), []);
   const versions = useLiveQuery(() => db.resumeVersions.toArray(), []);
-  if (!apps || !versions) return null;
+  if (!apps || !versions) return <Loading />;
   const h = headline(apps);
   const weeks = perWeek(apps, Date.now());
   const skills = missingSkills(versions);
@@ -27,7 +29,7 @@ export function InsightsPage() {
         <h1 className="text-2xl font-semibold">Insights</h1>
         <p className="text-sm text-muted-foreground">Worked out on this computer from your Tracker and saved resumes.</p>
       </div>
-      {!apps.length ? <Alert>No applications yet. Fill and submit a form, and your numbers will show up here.</Alert> : null}
+      {!apps.length ? <EmptyState title="No applications yet">Fill and submit a form, and your numbers will show up here.</EmptyState> : null}
       {apps.length ? (
         <>
           <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -73,7 +75,7 @@ export function InsightsPage() {
 
           <div className="grid gap-6 lg:grid-cols-2">
             <RateCard title="Moved forward, by site" rows={responseRates(apps, (a) => a.site)} />
-            <RateCard title="Moved forward, by track" rows={responseRates(apps, (a) => a.track)} />
+            <RateCard title="Moved forward, by track" rows={responseRates(apps, (a) => a.track && trackLabel(a.track))} />
           </div>
         </>
       ) : null}
@@ -105,7 +107,7 @@ function Tile({ label, value, hint }: { label: string; value: string; hint?: str
 
 function Tip({ title, text }: { title: string; text: string }) {
   return (
-    <div className="rounded-md border bg-background px-3 py-2 text-xs shadow-sm">
+    <div className="rounded-md border bg-surface px-3 py-2 text-xs">
       <div className="text-muted-foreground">{title}</div>
       <div className="font-medium">{text}</div>
     </div>

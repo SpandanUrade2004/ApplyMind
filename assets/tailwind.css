@@ -1,36 +1,90 @@
+@import '@fontsource-variable/anek-latin/wdth.css';
 @import 'tailwindcss';
 
 @source '../components';
 @source '../entrypoints';
 
+/*
+ * Every colour in the interface is one of these tokens: light-dark(light, dark). Components never name a colour
+ * themselves (tests/unit/theme.test.ts checks that, and the contrast of each pair).
+ * filled / check / needs are the three field states, and always come with a shape too (components/StatusMark.tsx).
+ */
 @theme {
-  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --color-border: oklch(0.92 0.004 286);
-  --color-input: oklch(0.92 0.004 286);
-  --color-ring: oklch(0.55 0.15 260);
-  --color-background: oklch(1 0 0);
-  --color-foreground: oklch(0.21 0.006 286);
-  --color-muted: oklch(0.967 0.001 286);
-  --color-muted-foreground: oklch(0.55 0.016 286);
-  --color-primary: oklch(0.45 0.16 262);
-  --color-primary-foreground: oklch(0.985 0 0);
-  --color-secondary: oklch(0.967 0.001 286);
-  --color-secondary-foreground: oklch(0.21 0.006 286);
-  --color-destructive: oklch(0.577 0.245 27);
-  --color-destructive-foreground: oklch(0.985 0 0);
-  --color-warning: oklch(0.96 0.08 95);
-  --color-warning-foreground: oklch(0.42 0.1 70);
-  --color-success: oklch(0.62 0.15 150);
-  --radius-md: 0.5rem;
+  --font-sans: 'Anek Latin Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  --color-background: light-dark(#f6f8fb, #141a28);
+  --color-surface: light-dark(#ffffff, #1c2436);
+  --color-muted: light-dark(#e9edf5, #263047);
+  --color-foreground: light-dark(#1b2333, #e8ecf5);
+  --color-muted-foreground: light-dark(#566179, #a3aec5);
+  --color-border: light-dark(#d3dae6, #323d55);
+  --color-input: light-dark(#7f8ba3, #6f7d9b);
+  --color-ring: light-dark(#23388f, #9db0ff);
+  --color-primary: light-dark(#23388f, #9db0ff);
+  --color-primary-foreground: light-dark(#ffffff, #141a28);
+
+  --color-filled: light-dark(#1c7a4d, #5cc796);
+  --color-filled-tint: light-dark(#e6f4ec, #1b3830);
+  --color-check: light-dark(#ffe14d, #e8c93a);
+  --color-check-foreground: light-dark(#1b2333, #141a28);
+  --color-check-tint: light-dark(#fff7cc, #39351f);
+  --color-needs: light-dark(#c2342c, #ff8f85);
+  --color-needs-tint: light-dark(#fcebea, #3f262d);
+  --color-needs-foreground: light-dark(#ffffff, #141a28);
+
+  --color-backdrop: light-dark(rgb(27 35 51 / 0.45), rgb(0 0 0 / 0.6));
+
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+}
+
+/* Outside the layers: Chrome gives extension pages its own body font, which would win over a layered rule. */
+body {
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
 }
 
 @layer base {
+  /* Follows the system unless Settings → Appearance says otherwise (lib/theme.ts). */
+  :root {
+    color-scheme: light dark;
+  }
+  :root[data-theme='light'] {
+    color-scheme: light;
+  }
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+  }
   * {
     border-color: var(--color-border);
+  }
+  html {
+    background: var(--color-background);
   }
   body {
     background: var(--color-background);
     color: var(--color-foreground);
-    font-family: var(--font-sans);
+    accent-color: var(--color-primary);
+  }
+  h1 {
+    font-stretch: 87.5%;
+  }
+  table {
+    font-stretch: 90%;
+    font-variant-numeric: tabular-nums;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+    }
   }
 }

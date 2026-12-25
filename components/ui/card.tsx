@@ -2,7 +2,7 @@ import * as React from 'react';
 import { cn } from '@/lib/utils';
 
 export function Card({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn('rounded-lg border bg-background shadow-xs', className)} {...props} />;
+  return <div className={cn('rounded-md border bg-surface', className)} {...props} />;
 }
 
 export function CardHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
@@ -21,25 +21,31 @@ export function CardContent({ className, ...props }: React.HTMLAttributes<HTMLDi
   return <div className={cn('p-5 pt-0', className)} {...props} />;
 }
 
+const ALERT_STYLE = {
+  info: 'border-l-primary bg-muted',
+  warning: 'border-l-check bg-check-tint',
+  error: 'border-l-needs bg-needs-tint',
+  success: 'border-l-filled bg-filled-tint',
+};
+
 export function Alert({
   variant = 'info',
   className,
   ...props
-}: React.HTMLAttributes<HTMLDivElement> & { variant?: 'info' | 'warning' | 'error' | 'success' }) {
-  const styles = {
-    info: 'border-border bg-muted',
-    warning: 'border-amber-300 bg-warning text-warning-foreground',
-    error: 'border-red-300 bg-red-50 text-red-800',
-    success: 'border-green-300 bg-green-50 text-green-800',
-  }[variant];
-  return <div role="status" className={cn('rounded-md border px-4 py-3 text-sm', styles, className)} {...props} />;
+}: React.HTMLAttributes<HTMLDivElement> & { variant?: keyof typeof ALERT_STYLE }) {
+  return <div role="status" className={cn('rounded-md border-l-4 px-4 py-3 text-sm', ALERT_STYLE[variant], className)} {...props} />;
 }
 
-export function Badge({ className, ...props }: React.HTMLAttributes<HTMLSpanElement>) {
-  return (
-    <span
-      className={cn('inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium', className)}
-      {...props}
-    />
-  );
+const BADGE_TONE = {
+  plain: '',
+  ink: 'border-primary text-primary',
+  filled: 'border-filled text-filled',
+  check: 'border-check-foreground bg-check text-check-foreground',
+  needs: 'border-needs text-needs',
+  quiet: 'text-muted-foreground',
+};
+export type Tone = keyof typeof BADGE_TONE;
+
+export function Badge({ className, tone = 'plain', ...props }: React.HTMLAttributes<HTMLSpanElement> & { tone?: Tone }) {
+  return <span className={cn('inline-flex items-center rounded-sm border px-1.5 py-0.5 text-xs font-medium', BADGE_TONE[tone], className)} {...props} />;
 }

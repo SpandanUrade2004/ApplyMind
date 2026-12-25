@@ -117,7 +117,7 @@ function Tailor({ pin, extracted, profile }: { pin: PinnedJd; extracted: NonNull
   const waiting = t?.bullets.filter((b) => b.proposed && b.choice === 'original' && t.included.includes(b.entryId)).length ?? 0;
 
   return (
-    <section className="flex flex-col gap-3 rounded-md border p-3 text-sm" aria-label="Tailor resume">
+    <section className="flex flex-col gap-3 rounded-md border bg-surface p-3 text-sm" aria-label="Tailor resume">
       <h2 className="font-medium">Tailor resume</h2>
       <p className="text-xs text-muted-foreground">
         Bullets are reworded to use this job’s terms, only for things your profile already shows. Nothing changes until you accept it.
@@ -207,7 +207,7 @@ function BulletRow({ review: b, check }: { review: BulletReview; check: (text: s
     <li className="flex flex-col gap-1 rounded-md border p-2 text-xs">
       <div className="flex items-center justify-between gap-2 text-muted-foreground">
         <span>{b.where}</span>
-        {b.choice !== 'original' ? <Badge className="border-green-300 text-green-800">{b.choice === 'edited' ? 'Your wording' : 'Accepted'}</Badge> : null}
+        {b.choice !== 'original' ? <Badge tone="filled">{b.choice === 'edited' ? 'Your wording' : 'Accepted'}</Badge> : null}
       </div>
       {draft !== null ? (
         <>
@@ -234,7 +234,7 @@ function BulletRow({ review: b, check }: { review: BulletReview; check: (text: s
         <>
           {shown ? <WordDiff before={b.original} after={shown} /> : <p>{b.original}</p>}
           {b.rejected ? (
-            <div className="rounded bg-muted p-2">
+            <div className="rounded-sm bg-muted p-2">
               <p>
                 <span className="font-medium">Rewrite refused, original kept:</span> {b.rejected.problems.join('; ')}.
               </p>

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, Input, Select, Textarea } from '@/components/ui/form';
 import { TRACKS } from '@/lib/constants';
+import { trackLabel, workModeLabel } from '@/lib/labels';
 import type { Profile, Track } from '@/lib/types';
 import { newId } from '@/lib/utils';
 
@@ -18,13 +19,13 @@ const splitList = (s: string) =>
     .filter(Boolean);
 
 /** Track tags as checkboxes (no typos in track names). */
-function TrackPicker({ value, onChange, label }: { value: Track[]; onChange: (t: Track[]) => void; label: string }) {
+export function TrackPicker({ value, onChange, label }: { value: Track[]; onChange: (t: Track[]) => void; label: string }) {
   return (
     <div className="flex flex-wrap items-center gap-3 text-xs" role="group" aria-label={label}>
-      {TRACKS.map((t) => (
+      {[...new Set<Track>([...TRACKS, ...value])].map((t) => (
         <label key={t} className="flex items-center gap-1">
           <input type="checkbox" checked={value.includes(t)} onChange={(e) => onChange(e.target.checked ? [...value, t] : value.filter((x) => x !== t))} />
-          {t}
+          {trackLabel(t)}
         </label>
       ))}
     </div>
@@ -37,7 +38,7 @@ function Bullets({ bullets, onChange }: { bullets: Bullet[]; onChange: (b: Bulle
     <div className="flex flex-col gap-2 sm:col-span-4">
       <span className="text-sm font-medium">Bullets</span>
       {bullets.map((b, i) => (
-        <div key={b.id} className="flex flex-col gap-1 rounded border p-2">
+        <div key={b.id} className="flex flex-col gap-1 rounded-md border p-2">
           <div className="flex gap-2">
             <Textarea className="min-h-14" value={b.text} onChange={(e) => set(i, { text: e.target.value })} aria-label={`Bullet ${i + 1}`} />
             <Button variant="ghost" size="icon" aria-label={`Remove bullet ${i + 1}`} onClick={() => onChange(bullets.filter((_, j) => j !== i))}>
@@ -96,13 +97,13 @@ export function ExperienceEditor({ items, onChange }: { items: Experience[]; onC
             <Field label="Mode">
               <Select value={x.mode ?? ''} onChange={(e) => set(i, { mode: (e.target.value || undefined) as Experience['mode'] })}>
                 <option value="">Not set</option>
-                <option value="remote">remote</option>
-                <option value="onsite">onsite</option>
-                <option value="hybrid">hybrid</option>
+                <option value="remote">{workModeLabel('remote')}</option>
+                <option value="onsite">{workModeLabel('onsite')}</option>
+                <option value="hybrid">{workModeLabel('hybrid')}</option>
               </Select>
             </Field>
             <div className="flex items-end justify-end">
-              <Button variant="ghost" className="text-red-700" onClick={() => onChange(items.filter((_, j) => j !== i))}>
+              <Button variant="destructive-quiet" onClick={() => onChange(items.filter((_, j) => j !== i))}>
                 <Trash2 /> Remove
               </Button>
             </div>
@@ -137,7 +138,7 @@ export function ProjectEditor({ items, onChange }: { items: Project[]; onChange:
               <Input type="url" value={x.link ?? ''} onChange={(e) => set(i, { link: e.target.value.trim() || undefined })} />
             </Field>
             <div className="flex items-end justify-end">
-              <Button variant="ghost" className="text-red-700" onClick={() => onChange(items.filter((_, j) => j !== i))}>
+              <Button variant="destructive-quiet" onClick={() => onChange(items.filter((_, j) => j !== i))}>
                 <Trash2 /> Remove
               </Button>
             </div>
@@ -198,7 +199,7 @@ export function OtherEditor({ profile, onChange }: { profile: Profile; onChange:
           />
         </Field>
         {TRACKS.map((t) => (
-          <Field key={t} label={`Summary — ${t}`}>
+          <Field key={t} label={`Summary for ${trackLabel(t)}`}>
             <Textarea
               value={summaries[t] ?? ''}
               onChange={(e) => {

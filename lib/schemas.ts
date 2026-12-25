@@ -258,6 +258,8 @@ export const pinnedJdSchema = z.object({
 const providerIds = Object.keys(PROVIDER_LABELS) as [ProviderId, ...ProviderId[]];
 const unit = z.number().min(0).max(1);
 
+export const themeSchema = z.enum(['system', 'light', 'dark']);
+
 export const settingsSchema = z.object({
   provider: z.enum(providerIds).default('gemini'),
   model: z.string().default(''),
@@ -274,6 +276,7 @@ export const settingsSchema = z.object({
   disabledFields: z.record(z.string(), z.array(z.string())).default({}),
   assistMode: z.boolean().default(true),
   zdrOnly: z.boolean().default(false),
+  theme: themeSchema.default('system'),
 }) satisfies z.ZodType<Settings, unknown>;
 
 export const DEFAULT_SETTINGS: Settings = settingsSchema.parse({});

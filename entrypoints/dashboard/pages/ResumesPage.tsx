@@ -4,9 +4,12 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { diffLines } from 'diff';
 import { Download, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Alert, Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/dialog';
+import { EmptyState } from '@/components/ui/feedback';
 import { db, getProfile } from '@/lib/db';
 import { downloadBlob } from '@/lib/download';
+import { statusLabel, trackLabel } from '@/lib/labels';
 import { tailoredResumeSchema } from '@/lib/schemas';
 import { resumeFileName, resumeText } from '@/lib/tailor';
 import type { ResumeVersion, TailoredResume } from '@/lib/types';
@@ -27,11 +30,11 @@ export function ResumesPage() {
   const rows = useLiveQuery(async () => (await db.resumeVersions.orderBy('createdOn').reverse().toArray()).map(toRow), []);
   const profile = useLiveQuery(() => getProfile(), []);
   const apps = useLiveQuery(() => db.applications.toArray(), []);
+  const [deleting, setDeleting] = useState<Row | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const pair = picked.map((id) => rows?.find((r) => r.version.id === id)).filter((r): r is Row => !!r?.resume);
 
   async function remove(row: Row) {
-    if (!window.confirm(`Delete “${row.label}”? The saved PDF is removed too. This cannot be undone.`)) return;
     await db.transaction('rw', db.resumeVersions, db.applications, db.pinnedJd, async () => {
       const { id } = row.version;
       await db.resumeVersions.delete(id);
@@ -48,7 +51,7 @@ export function ResumesPage() {
         <p className="text-sm text-muted-foreground">Every resume you exported from the side panel. Tick two to compare them.</p>
       </div>
       {rows && !rows.length ? (
-        <Alert>No resumes yet. Pin a job description in the side panel, then use Tailor resume and Download PDF.</Alert>
+        <EmptyState title="No resumes yet">Pin a job description in the side panel, then use Tailor resume and Download PDF.</EmptyState>
       ) : null}
       {rows?.map((row) => {
         const { version: v, resume } = row;
@@ -60,8 +63,8 @@ export function ResumesPage() {
                 <div>
                   <CardTitle>{row.label}</CardTitle>
                   <CardDescription>
-                    {new Date(v.createdOn).toLocaleString()} · {v.track === 'all' ? 'all profile items' : v.track} · {v.pageCount} page{v.pageCount === 1 ? '' : 's'}
-                    {app ? ` · used for ${[app.role, app.company].filter(Boolean).join(' at ') || app.site} (${app.status})` : ' · not linked to an application yet'}
+                    {new Date(v.createdOn).toLocaleString()} · {v.track === 'all' ? 'all profile items' : trackLabel(v.track)} · {v.pageCount} page{v.pageCount === 1 ? '' : 's'}
+                    {app ? ` · used for ${[app.role, app.company].filter(Boolean).join(' at ') || app.site} (${statusLabel(app.status).toLowerCase()})` : ' · not linked to an application yet'}
                   </CardDescription>
                 </div>
                 {resume ? <Badge title="Match score">{resume.job.score} / 100</Badge> : null}
@@ -75,7 +78,7 @@ export function ResumesPage() {
                     <Download /> Download PDF
                   </Button>
                 ) : null}
-                <Button size="sm" variant="ghost" onClick={() => void remove(row)}>
+                <Button size="sm" variant="ghost" onClick={() => setDeleting(row)}>
                   <Trash2 /> Delete
                 </Button>
                 {resume ? (
@@ -92,13 +95,22 @@ export function ResumesPage() {
               {resume?.job.jdText ? (
                 <details>
                   <summary className="cursor-pointer text-xs font-medium">Job description</summary>
-                  <p className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap rounded border p-3 text-xs">{resume.job.jdText}</p>
+                  <p className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap rounded-sm border bg-surface p-3 text-xs">{resume.job.jdText}</p>
                 </details>
               ) : null}
             </CardContent>
           </Card>
         );
       })}
+      <ConfirmDialog
+        open={!!deleting}
+        onClose={() => setDeleting(null)}
+        onConfirm={() => deleting && void remove(deleting)}
+        title="Delete this resume?"
+        confirmLabel="Delete resume"
+      >
+        “{deleting?.label}” and its saved PDF are deleted. This cannot be undone.
+      </ConfirmDialog>
       {pair.length === 2 ? <Compare a={pair[0]!} b={pair[1]!} /> : null}
     </div>
   );
@@ -110,7 +122,7 @@ function Compare({ a, b }: { a: Row; b: Row }) {
     <div className="min-w-0">
       <h3 className="text-sm font-medium">{row.label}</h3>
       <p className="text-xs text-muted-foreground">{new Date(row.version.createdOn).toLocaleString()}</p>
-      <div className="mt-2 rounded border p-3 text-xs">
+      <div className="mt-2 rounded-sm border bg-surface p-3 text-xs">
         {parts
           .filter((p) => !p[hide])
           .map((p, i) => (
@@ -125,8 +137,8 @@ function Compare({ a, b }: { a: Row; b: Row }) {
     <section aria-label="Compare" className="flex flex-col gap-3">
       <h2 className="text-lg font-semibold">Compare</h2>
       <div className="grid grid-cols-2 gap-4">
-        {side(a, 'added', 'bg-red-50')}
-        {side(b, 'removed', 'bg-green-50')}
+        {side(a, 'added', 'bg-needs-tint')}
+        {side(b, 'removed', 'bg-filled-tint')}
       </div>
     </section>
   );
