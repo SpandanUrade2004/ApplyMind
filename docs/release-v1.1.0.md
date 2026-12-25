@@ -1,4 +1,4 @@
-# ApplyMind v1.1.0 (draft)
+# ApplyMind v1.1.0
 
 **Update if you use v1.0.0.** It could save a password or one-time code you typed on a supported job site as an "answer", in plain text, in your browser's local storage. It was not used in AI prompts. This version stops that and deletes the saved ones. Backup files made with v1.0.0 may still contain them, so make a new backup and delete the old ones.
 
