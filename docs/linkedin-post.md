@@ -1,22 +1,15 @@
-I got tired of typing the same details into every job application. So I built something.
+I got tired of typing the same details into every job application, so I built a Chrome extension that does it for me.
 
-ApplyMind is a Chrome extension that fills job applications from my own profile.
+It's called ApplyMind. It fills in my name, education, CTC and notice period from my own profile. If one form wants CTC in LPA and another wants a monthly stipend in ₹, it handles both. It also remembers questions I've already answered, even when the next form words them differently. For "Why this role?" it writes a first draft and I edit it.
 
-It handles the boring parts:
-→ Name, education, CTC, notice period, in whatever format the form wants (LPA here, monthly ₹ there)
-→ Questions I've answered before, even when they're worded differently
-→ A first draft for "Why this role?", which I then edit
+It never clicks Submit. I do that myself, after checking everything. My name, email and phone number never go to an AI.
 
-The part I care about most is what it refuses to do.
+It also can't put a skill on my resume that I don't have. If the AI slips in "Kubernetes", the code rejects that line and tells me why, and Kubernetes goes on my list of things to learn.
 
-It never clicks Submit. I do.
-It never sends my name, email or phone number to an AI.
-And when it rewords my resume for a job, it can't add a skill I don't have. If the AI slips in "Kubernetes", a check in the code throws that rewrite out and shows me why. The missing skill goes on my "to learn" list instead.
-
-My biggest lesson: the AI is the easy part. Most of the work was the plain code around it, deciding what the AI is allowed to see, and checking everything it says.
+Most of the work was the ordinary code around the AI, which decides what the AI gets to see and checks what it says back.
 
 It's free and open source: https://github.com/SpandanUrade2004/ApplyMind
 
-If you're applying for jobs right now, which form question do you hate the most?
+If you're applying right now, which form question do you hate the most?
 
-#OpenSource #JobSearch #GenAI #BuildInPublic
+#OpenSource #JobSearch
