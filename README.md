@@ -9,6 +9,7 @@ A Chrome extension that fills job application forms from your own profile, remem
 ## What it does
 
 - **Fills forms.** Name, contact details, education, CTC, notice period, relocation and more, including Indian formats: LPA or monthly ₹, CGPA or percentage, 10th and 12th marks. Green means filled, yellow means check it, red means it needs you. **Revert all** puts everything back.
+- **Keeps up with multi-step forms.** After your first Fill, a small button appears next to new questions as the form shows them. Nothing is filled until you click it.
 - **Learns your answers.** Answer a question once, and a differently worded version of it on another site is filled or suggested. Matching runs on your computer. A guard stops lookalikes: "current CTC" never fills "expected CTC".
 - **Drafts open answers.** "Why this role?" gets a draft from your real projects and experience for you to edit. An answer written for one company is never pasted into another company's form.
 - **Shows how well you match a job.** Pin a job description to get a score, the skills you have, and the skills to learn.
@@ -31,10 +32,10 @@ Submit a form, apply in bulk, click through LinkedIn Easy Apply, tick a consent 
 | Site | Status |
 |---|---|
 | Internshala, Google Forms | Tested on saved real pages |
-| Greenhouse, Lever | Tested on live job pages (filled and reverted, never submitted) |
+| Greenhouse, Lever, Ashby | Tested on live job pages (filled and reverted, never submitted) |
 | Naukri, foundit, Workday and others | General form reading only, no special support. On sites that aren't listed, click the ApplyMind icon first. |
 
-Forms that show one question at a time need a new **Fill** click for each step.
+On Greenhouse, **Revert all** cannot empty the Country box, because the site has no way to clear it. ApplyMind tells you when that happens.
 
 ## Install
 
@@ -53,7 +54,7 @@ Then open `chrome://extensions`, turn on **Developer mode**, click **Load unpack
 
 1. **Profile.** In the dashboard, open **Profile** and import your resume PDF, or copy `data/profile.example.json`, fill it in and import that.
 2. **AI (optional).** In **Settings**, choose Gemini, OpenAI, Claude, Groq, OpenRouter or your own OpenAI-compatible server (such as Ollama or LM Studio), then add your API key and a fast, cheap model. Click **Test connection**. Without AI, profile fields and saved answers still fill; drafts, job analysis and rewording don't.
-3. **Use it.** Open an application form, open the side panel and click **Fill**.
+3. **Use it.** Open an application form, open the side panel and click **Fill**, or press <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>F</kbd> (change it at `chrome://extensions/shortcuts`). The number on the toolbar icon is how many fields still need you.
 
 The first time it matches answers, ApplyMind downloads a small language model (about 25 MB) from Hugging Face. After that, matching works offline.
 
@@ -68,6 +69,7 @@ There is no ApplyMind server. Your data is in your browser, and AI requests go s
 | Resume PDF you import | Yes, once, with contact details removed | Your name and contact details are read locally |
 | Past answers | Only ones related to an open question | Your name becomes `{NAME}`, the company `{COMPANY}` |
 | Job descriptions and form questions | Yes | Text from the job page, with emails, phone numbers and links removed |
+| Passwords, one-time codes, card details | Never | Not read, filled or saved. Aadhaar, PAN, passport and bank numbers are never saved either. |
 | API key | Only to its own provider | Kept in Chrome's local extension storage. It isn't encrypted, so malware on your computer could read it. |
 
 **What was sent** in the dashboard shows the exact text of every request.
