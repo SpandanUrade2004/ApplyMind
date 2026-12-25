@@ -797,5 +797,5 @@ Claude Code: tick items as they are completed and note anything left over.
   - Phase 1 (foundation) — code done 2026-12-25 (typecheck clean, 565 unit tests, 19 e2e tests; the 2 opt-in embedding tests were not run). Done: colour tokens with dark mode and a switch in Settings, Anek Latin, rebuilt and new shared controls, form strip and status marks, plain names, new icon and wordmark; every page moved onto them.
   - Phase 2 (side panel) — code done 2026-12-25 (typecheck clean, 604 unit tests, 25 e2e tests including the real local embeddings). Done: Fill / Job / Resume tabs, one main button, review one by one with shortcuts and the form's own options, live strip while filling, new drafts, score breakdown, live PDF preview, clear states, stricter honesty check, fresh JD, fallback without the matching model.
   - Built but not used on a screen yet: drawer (Phase 4).
-  - Before Phase 3: a new model-case run, because both writing prompts changed.
+  - Model cases (2026-12-25, draft_open_answers v1.6.0, rewrite_bullet v1.3.0): openai/gpt-oss-120b on Groq 48/50 (96%), no identity value in any prompt. Both misses were rewrites over the length limit, which the app refuses. rewrite_bullet v1.3.1 shortens the "assisted" rule (the honesty check enforces it) and puts the length limit last; it still needs a run.
   - Waiting on the user: a try on real forms.
