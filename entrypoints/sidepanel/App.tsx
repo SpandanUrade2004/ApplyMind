@@ -1,51 +1,66 @@
-// Side panel (section 8.7): Fill, Revert all, Save answers, per-site disable, staged status, and a per-field
-// review list with accept / edit / clear, the pinned JD with its match score, and resume tailoring.
+// Side panel (section 8.7): the Fill, Job and Resume tabs, one menu, and the messages that belong to all of them.
 import { useCallback, useEffect, useState } from 'react';
 import { browser } from 'wxt/browser';
-import { Ban, Check, CheckCircle2, ClipboardCheck, LayoutDashboard, Loader2, Pencil, Pin, RotateCcw, Save, Wand2, X } from 'lucide-react';
-import { FormStrip } from '@/components/FormStrip';
-import { FILL_STATUS_LABEL, StatusMark } from '@/components/StatusMark';
-import { Button } from '@/components/ui/button';
-import { Alert, Badge } from '@/components/ui/card';
-import { Textarea } from '@/components/ui/form';
-import { Wordmark } from '@/components/Wordmark';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { Ban, ClipboardCheck, LayoutDashboard, MoreVertical, RotateCcw, Save, Wand2, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Alert } from '@/components/ui/card';
+import { Menu } from '@/components/ui/popover';
+import { Tabs } from '@/components/ui/tabs';
+import { Wordmark } from '@/components/Wordmark';
 import { findDuplicate } from '@/lib/applications';
-import { db } from '@/lib/db';
-import { fieldTypeLabel, statusLabel } from '@/lib/labels';
-import { summarizeCounts as summary, type FillStatus } from '@/lib/matcher';
-import { fillStateKey, revertMessage, sendMessage, stageKey, type PinResult, type EditAction, type FillReportItem, type TabFillState } from '@/lib/messages';
+import { KEY_OPTIONAL_PROVIDERS } from '@/lib/constants';
+import { db, getProfile } from '@/lib/db';
+import { statusLabel } from '@/lib/labels';
+import { summarizeCounts } from '@/lib/matcher';
+import { fillStateKey, progressKey, revertMessage, sendMessage, stageKey, type EditResult, type PinResult, type ProgressMark, type TabFillState } from '@/lib/messages';
 import { getSettings, saveSettings } from '@/lib/settings';
-import { JdCard } from './JdCard';
-import { TailorCard } from './TailorCard';
 import { siteKey } from '@/lib/sites';
-import { cn } from '@/lib/utils';
+import type { Settings } from '@/lib/types';
+import { FillTab, type ReviewState } from './FillTab';
+import { JobTab } from './JobTab';
+import { ResumeTab } from './ResumeTab';
+import type { FieldActions } from './Review';
 
-const ORDER: FillStatus[] = ['needs_you', 'suggested', 'filled', 'skipped'];
-const EDITABLE_KINDS = /^(text|textarea|email|tel|number|date|select)$/;
+type TabId = 'fill' | 'job' | 'resume';
+type Notice = { kind: 'error' | 'info'; text: string };
+
+const aiReady = (s: Settings) => !!s.model.trim() && (!!s.apiKey.trim() || KEY_OPTIONAL_PROVIDERS.has(s.provider));
 
 export default function App() {
+  const [view, setView] = useState<TabId>('fill');
+  /** The Resume tab brings the PDF code with it, so nothing of it is mounted before it is opened. */
+  const [resumeOpened, setResumeOpened] = useState(false);
   const [tab, setTab] = useState<{ id: number; url: string } | null>(null);
   const [state, setState] = useState<TabFillState | null>(null);
-  const [stage, setStage] = useState<string>('Idle');
+  const [marks, setMarks] = useState<ProgressMark[]>([]);
+  const [stage, setStage] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
-  const [siteDisabled, setSiteDisabled] = useState(false);
   const [pinning, setPinning] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [review, setReview] = useState<ReviewState | null>(null);
+  const profile = useLiveQuery(async () => (await getProfile()) ?? null, []);
+
+  const site = siteKey(tab?.url ?? '');
+  const siteOff = !!settings && (settings.disabledFields[site] ?? []).includes('*');
+  const fail = (text: string) => setNotice({ kind: 'error', text });
+  const tell = (text: string) => setNotice({ kind: 'info', text });
 
   const loadTab = useCallback(async () => {
     const [t] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
     if (!t?.id) return;
-    setTab({ id: t.id, url: t.url ?? '' });
-    const key = fillStateKey(t.id);
-    const stored = (await browser.storage.session.get(key))[key] as TabFillState | undefined;
-    setState(stored ?? null);
-    setStage(stored ? `Done: ${summary(stored.counts)}` : 'Idle');
-    setError(null);
-    const s = await getSettings();
-    setSiteDisabled((s.disabledFields[siteKey(t.url ?? '')] ?? []).includes('*'));
+    const next = { id: t.id, url: t.url ?? '' };
+    const key = fillStateKey(next.id);
+    setState(((await browser.storage.session.get(key))[key] as TabFillState | undefined) ?? null);
+    setTab((old) => (old?.id === next.id && old.url === next.url ? old : next));
   }, []);
+
+  // Another page or tab: the messages and the review belong to the one before.
+  useEffect(() => {
+    setNotice(null);
+    setReview(null);
+  }, [tab?.id, tab?.url]);
 
   useEffect(() => {
     void loadTab();
@@ -61,44 +76,51 @@ export default function App() {
     };
   }, [loadTab]);
 
-  // Staged status written by background while it works (section 8.7).
   useEffect(() => {
-    if (!tab) return;
-    const key = stageKey(tab.id);
-    const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string) => {
-      if (area !== 'session') return;
-      // Fills started elsewhere (popup, shortcut, the Assist chip) show up here too.
-      const filled = changes[fillStateKey(tab.id)]?.newValue as TabFillState | undefined;
-      if (filled && !busy) {
-        setState(filled);
-        setStage(`Done: ${summary(filled.counts)}`);
-      }
-      if (!(key in changes)) return;
-      const v = changes[key]?.newValue;
-      if (typeof v === 'string' && busy) setStage(v);
+    const load = () => void getSettings().then(setSettings);
+    load();
+    const onChanged = (changes: Record<string, unknown>, area: string) => {
+      if (area === 'local' && 'settings' in changes) load();
     };
     browser.storage.onChanged.addListener(onChanged);
     return () => browser.storage.onChanged.removeListener(onChanged);
-  }, [tab, busy]);
+  }, []);
+
+  // Written by background: results (also of fills started from the popup, the shortcut or the Assist chip), and the
+  // current step and marks of a fill that is running.
+  useEffect(() => {
+    if (!tab) return;
+    const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+      if (area !== 'session') return;
+      const filled = changes[fillStateKey(tab.id)];
+      if (filled) setState((filled.newValue as TabFillState | undefined) ?? null);
+      const step = changes[stageKey(tab.id)]?.newValue;
+      if (typeof step === 'string') setStage(step);
+      const strip = changes[progressKey(tab.id)]?.newValue;
+      if (Array.isArray(strip)) setMarks(strip as ProgressMark[]);
+    };
+    browser.storage.onChanged.addListener(onChanged);
+    return () => browser.storage.onChanged.removeListener(onChanged);
+  }, [tab]);
 
   async function fill() {
     if (!tab || busy) return;
     setBusy(true);
-    setError(null);
-    setInfo(null);
+    setNotice(null);
+    setReview(null);
+    setMarks([]);
     setStage('Scanning the form…');
     try {
       const res = await sendMessage('fillTab', { tabId: tab.id });
-      if (!res.ok) {
-        setError(res.error);
-        setStage('Stopped');
-      } else {
-        await loadTab();
-        setStage(`Done: ${summary(res.counts)}`);
-        if (res.aiNote) setInfo(res.aiNote);
+      await loadTab();
+      if (res.ok) setStage(`Done: ${summarizeCounts(res.counts)}`);
+      else {
+        setStage('');
+        fail(res.error);
       }
     } catch (e) {
-      setError((e as Error).message);
+      setStage('');
+      fail((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -107,80 +129,66 @@ export default function App() {
   async function revert() {
     if (!tab) return;
     const res = await sendMessage('revertTab', { tabId: tab.id });
-    if (res.ok) {
-      setState(null);
-      setInfo(res.stuck.length ? revertMessage(res) : null);
-      setStage(`Reverted ${res.reverted} fields`);
-    } else setError(res.error);
+    if (!res.ok) return fail(res.error);
+    setState(null);
+    setReview(null);
+    tell(revertMessage(res));
   }
 
   async function save() {
     if (!tab) return;
-    setError(null);
     const res = await sendMessage('saveAnswersTab', { tabId: tab.id });
-    if (!res.ok) setError(res.error);
-    else if (!res.created && !res.updated) setInfo('Nothing new to save. Answers are also saved when you submit.');
-    else setInfo(`Saved ${res.created} new answer${res.created === 1 ? '' : 's'}, updated ${res.updated}.`);
+    if (!res.ok) fail(res.error);
+    else if (!res.created && !res.updated) tell('Nothing new to save. Answers are also saved when you submit.');
+    else tell(`Saved ${res.created} new answer${res.created === 1 ? '' : 's'}, updated ${res.updated}.`);
+  }
+
+  async function markApplied() {
+    if (!tab) return;
+    const res = await sendMessage('logApplicationTab', { tabId: tab.id });
+    if (!res.ok) fail(res.error);
+    else tell(`Logged in the Tracker: ${[res.role, res.company].filter(Boolean).join(' at ') || 'company and role not found, add them there'}.`);
   }
 
   async function pinJd() {
     if (!tab) return;
     setPinning(true);
-    setError(null);
-    const res = await sendMessage('pinJdTab', { tabId: tab.id });
+    setNotice(null);
+    onPinResult(await sendMessage('pinJdTab', { tabId: tab.id }));
     setPinning(false);
-    onPinResult(res);
   }
 
   function onPinResult(res: PinResult) {
-    if (!res.ok) setError(res.error);
-    else if (!res.pinned.analysisError) setInfo('Job description pinned.');
-  }
-
-  async function markApplied() {
-    if (!tab) return;
-    setError(null);
-    const res = await sendMessage('logApplicationTab', { tabId: tab.id });
-    if (!res.ok) setError(res.error);
-    else setInfo(`Logged in the Tracker: ${[res.role, res.company].filter(Boolean).join(' at ') || 'company and role not found, add them there'}.`);
-  }
-
-  async function edit(item: FillReportItem, action: EditAction, value?: string) {
-    if (!tab) return;
-    const res = await sendMessage('editField', { tabId: tab.id, fieldId: item.fieldId, action, ...(value !== undefined ? { value } : {}) });
-    if (!res.ok) setError(res.error);
-    else await loadTab();
-  }
-
-  async function locate(fieldId: string) {
-    if (!tab) return;
-    const res = await sendMessage('locateField', { tabId: tab.id, fieldId });
-    if (!res.ok) setError(res.error);
-  }
-
-  /** Written answers are left out: each of those should be read before it is accepted. */
-  const acceptable = state?.items.filter((i) => i.status === 'suggested' && i.source !== 'ai' && (i.value?.length ?? 0) <= 80) ?? [];
-
-  async function acceptAll() {
-    if (!tab) return;
-    for (const i of acceptable) {
-      const res = await sendMessage('editField', { tabId: tab.id, fieldId: i.fieldId, action: 'accept' });
-      if (!res.ok) return setError(res.error);
-    }
+    if (!res.ok) fail(res.error);
+    else if (!res.pinned.analysisError) tell('Job description pinned.');
   }
 
   async function toggleSite() {
-    if (!tab) return;
-    const key = siteKey(tab.url);
     const s = await getSettings();
-    const current = new Set(s.disabledFields[key] ?? []);
-    if (current.has('*')) current.delete('*');
-    else current.add('*');
-    await saveSettings({ disabledFields: { ...s.disabledFields, [key]: [...current] } });
-    setSiteDisabled(current.has('*'));
+    const current = new Set(s.disabledFields[site] ?? []);
+    if (!current.delete('*')) current.add('*');
+    await saveSettings({ disabledFields: { ...s.disabledFields, [site]: [...current] } });
   }
 
-  // Section 8.7: same company + role in the last 60 days (not counting this form, if it was already logged).
+  const openDashboard = (page = '') => void browser.tabs.create({ url: `${browser.runtime.getURL('/dashboard.html')}${page ? `#/${page}` : ''}` });
+
+  const NO_TAB: EditResult = { ok: false, error: 'Open the job page again first.' };
+  const failed = (e: unknown): EditResult => ({ ok: false, error: e instanceof Error ? e.message : String(e) });
+  const actions: FieldActions = {
+    edit: async (item, action, value) =>
+      tab ? sendMessage('editField', { tabId: tab.id, fieldId: item.fieldId, action, ...(value !== undefined ? { value } : {}) }).catch(failed) : NO_TAB,
+    redraft: async (item, change) => (tab ? sendMessage('redraftField', { tabId: tab.id, fieldId: item.fieldId, change }).catch(failed) : NO_TAB),
+    show: async (fieldId) => {
+      if (!tab) return undefined;
+      // In a review the panel keeps the keyboard; a click on a mark or a name goes to the box itself.
+      const res = await sendMessage('locateField', { tabId: tab.id, fieldId, focus: !review }).catch(failed);
+      if (res.ok) return res.value;
+      if (!review) fail(res.error);
+      return undefined;
+    },
+  };
+
+  // Same company and role in the last 60 days (not counting this form, if it was already logged).
   const duplicate = useLiveQuery(
     async () =>
       state?.company && state.role
@@ -189,148 +197,84 @@ export default function App() {
     [state?.company, state?.role, state?.startedAt],
   );
 
-  const grouped = ORDER.map((status) => ({ status, items: state?.items.filter((i) => i.status === status) ?? [] })).filter(
-    (g) => g.items.length,
-  );
+  function open(id: TabId) {
+    if (id === 'resume') setResumeOpened(true);
+    setView(id);
+  }
+
+  const fillable = /^https?:/.test(tab?.url ?? '');
+  const ready = tab !== null && settings !== null && profile !== undefined;
 
   return (
-    <div className="flex min-h-screen flex-col gap-4 p-4">
+    <div className="flex min-h-screen flex-col gap-3 p-4">
       <header className="flex items-center justify-between">
         <Wordmark />
-        <Button variant="ghost" size="sm" onClick={() => void sendMessage('openDashboard')}>
-          <LayoutDashboard /> Dashboard
-        </Button>
+        <Menu
+          label="More actions"
+          items={[
+            { label: 'Fill again', hint: 'Boxes that already hold a value are left alone', icon: <Wand2 />, onSelect: () => void fill(), disabled: busy || siteOff || !fillable },
+            { label: 'Revert all', hint: 'Puts every field back as it was', icon: <RotateCcw />, onSelect: () => void revert(), disabled: busy || !fillable },
+            { label: 'Save answers', hint: 'Also done when you submit', icon: <Save />, onSelect: () => void save(), disabled: busy || !fillable },
+            { label: 'Mark as applied', hint: 'Only if submitting did not add it to the Tracker', icon: <ClipboardCheck />, onSelect: () => void markApplied(), disabled: busy || !fillable },
+            { label: siteOff ? 'Turn on for this site' : 'Turn off on this site', icon: <Ban />, onSelect: () => void toggleSite(), disabled: busy || !fillable },
+            { label: 'Dashboard', icon: <LayoutDashboard />, onSelect: () => openDashboard() },
+          ]}
+        >
+          <MoreVertical />
+        </Menu>
       </header>
 
-      <div className="flex items-center gap-2 rounded-md bg-muted px-3 py-2 text-sm" role="status">
-        {busy ? <Loader2 className="size-4 shrink-0 animate-spin" /> : <CheckCircle2 className="size-4 shrink-0 text-muted-foreground" />}
-        <span>{stage}</span>
-      </div>
-      {error ? <Alert variant="error">{error}</Alert> : null}
-      {info ? <Alert variant="info">{info}</Alert> : null}
-      {siteDisabled ? <Alert variant="warning">ApplyMind is turned off on {tab ? siteKey(tab.url) : 'this site'}.</Alert> : null}
+      {notice ? (
+        <Alert variant={notice.kind} className="flex items-start justify-between gap-2 px-3 py-2">
+          <span className="min-w-0 break-words">{notice.text}</span>
+          <Button size="icon" variant="ghost" className="-my-1 -mr-1 size-7 shrink-0" aria-label="Hide message" onClick={() => setNotice(null)}>
+            <X />
+          </Button>
+        </Alert>
+      ) : null}
       {duplicate ? (
         <Alert variant="warning">
           You already applied for {duplicate.role} at {duplicate.company} on {new Date(duplicate.appliedOn).toLocaleDateString()} (status:{' '}
           {statusLabel(duplicate.status).toLowerCase()}). Check before applying again.
         </Alert>
       ) : null}
-      {state?.company || state?.role ? (
-        <p className="text-xs text-muted-foreground">
-          Form for {[state.role, state.company].filter(Boolean).join(' at ')}
-        </p>
-      ) : null}
 
-      {state?.items.length ? (
-        <FormStrip fields={state.items.map((i) => ({ id: i.fieldId, label: i.label, status: i.status }))} onSelect={(id) => void locate(id)} />
-      ) : null}
+      <Tabs
+        label="Side panel"
+        value={view}
+        onChange={open}
+        className="flex-1 [&>[role=tabpanel]]:pt-4"
+        items={[
+          {
+            id: 'fill',
+            label: 'Fill',
+            content: ready ? (
+              <FillTab
+                active={view === 'fill'}
+                state={state}
+                busy={busy}
+                stage={stage}
+                marks={marks}
+                hasProfile={profile !== null}
+                aiReady={aiReady(settings)}
+                siteOff={siteOff ? site : null}
+                fillable={fillable}
+                review={review}
+                onReview={setReview}
+                onFill={() => void fill()}
+                onTurnOn={() => void toggleSite()}
+                onOpenDashboard={openDashboard}
+                onProblem={fail}
+                {...actions}
+              />
+            ) : null,
+          },
+          { id: 'job', label: 'Job', content: <JobTab canPin={fillable} pinning={pinning} onPin={() => void pinJd()} onPinResult={onPinResult} /> },
+          { id: 'resume', label: 'Resume', content: resumeOpened ? <ResumeTab active={view === 'resume'} onOpenJob={() => open('job')} /> : null },
+        ]}
+      />
 
-      <div className="grid grid-cols-2 gap-2">
-        <Button onClick={() => void fill()} disabled={busy || siteDisabled}>
-          {busy ? <Loader2 className="animate-spin" /> : <Wand2 />} Fill
-        </Button>
-        <Button variant="outline" onClick={() => void revert()} disabled={busy}>
-          <RotateCcw /> Revert all
-        </Button>
-        <Button variant="outline" onClick={() => void save()} disabled={busy || !tab}>
-          <Save /> Save answers
-        </Button>
-        <Button variant="outline" onClick={() => void pinJd()} disabled={busy || pinning || !tab}>
-          {pinning ? <Loader2 className="animate-spin" /> : <Pin />} Pin JD
-        </Button>
-        <Button
-          variant="outline"
-          className="col-span-2"
-          onClick={() => void markApplied()}
-          disabled={busy || !tab}
-          title="Submitting is logged by itself; use this if it did not show up in the Tracker"
-        >
-          <ClipboardCheck /> Mark as applied
-        </Button>
-        <Button variant="ghost" className="col-span-2" onClick={() => void toggleSite()} disabled={!tab}>
-          <Ban /> {siteDisabled ? 'Enable on this site' : 'Disable on this site'}
-        </Button>
-      </div>
-
-      <JdCard pinning={pinning} onPinResult={onPinResult} />
-      <TailorCard />
-
-      {grouped.map((g) => (
-        <section key={g.status} className="flex flex-col gap-1.5">
-          <h2 className="flex items-center gap-2 text-sm font-medium">
-            <StatusMark status={g.status} /> {FILL_STATUS_LABEL[g.status]} <Badge>{g.items.length}</Badge>
-            {g.status === 'suggested' && acceptable.length > 1 ? (
-              <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void acceptAll()} title="Written AI answers are not included: read those one by one">
-                <Check /> Accept {acceptable.length} short answers
-              </Button>
-            ) : null}
-          </h2>
-          <ul className="flex flex-col">
-            {g.items.map((item) => (
-              <FieldRow key={item.fieldId} item={item} onEdit={(a, v) => void edit(item, a, v)} onLocate={() => void locate(item.fieldId)} />
-            ))}
-          </ul>
-        </section>
-      ))}
-
-      <p className="mt-auto text-xs text-muted-foreground">You always click Submit yourself.</p>
+      <p className="text-xs text-muted-foreground">You always click Submit yourself.</p>
     </div>
-  );
-}
-
-function sourceText(item: FillReportItem): string {
-  const conf = item.confidence !== undefined ? ` ${item.confidence.toFixed(2)}` : '';
-  return item.source === 'none' ? '' : `${item.source === 'ai' ? 'AI' : item.source}${conf}`;
-}
-
-function FieldRow({ item, onEdit, onLocate }: { item: FillReportItem; onEdit: (action: EditAction, value?: string) => void; onLocate: () => void }) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(item.value ?? '');
-  const hasValue = item.value !== undefined && item.value !== '';
-  const canType = EDITABLE_KINDS.test(item.kind ?? 'text');
-
-  return (
-    <li className="border-t py-2 text-xs">
-      <button type="button" className="text-left font-medium underline-offset-2 hover:underline" onClick={onLocate} title="Show on the page">
-        {item.label || '(no label)'}
-      </button>
-      {editing ? (
-        <div className="mt-1 flex flex-col gap-1">
-          <Textarea value={draft} onChange={(e) => setDraft(e.target.value)} rows={draft.length > 80 ? 5 : 2} className="text-xs" />
-          <div className="flex gap-1">
-            <Button size="sm" onClick={() => { onEdit('set', draft); setEditing(false); }}>
-              <Check /> Put in form
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
-      ) : hasValue ? (
-        <div className={cn('text-foreground', (item.value?.length ?? 0) > 80 ? 'whitespace-pre-wrap' : 'truncate')}>{item.value}</div>
-      ) : null}
-      <div className="text-muted-foreground">
-        {[item.fieldType ? fieldTypeLabel(item.fieldType) : '', sourceText(item), item.note].filter(Boolean).join(' · ')}
-      </div>
-      {!editing && item.status !== 'skipped' ? (
-        <div className="mt-1 flex gap-1">
-          {item.status === 'suggested' ? (
-            <Button size="sm" variant="outline" onClick={() => onEdit('accept')} title="Keep this value">
-              <Check /> Accept
-            </Button>
-          ) : null}
-          {canType ? (
-            <Button size="sm" variant="ghost" onClick={() => { setDraft(item.value ?? ''); setEditing(true); }} title="Change the value">
-              <Pencil /> Edit
-            </Button>
-          ) : null}
-          {hasValue ? (
-            <Button size="sm" variant="ghost" onClick={() => onEdit('clear')} title="Undo this field">
-              <X /> Clear
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-    </li>
   );
 }

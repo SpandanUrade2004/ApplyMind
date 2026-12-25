@@ -227,6 +227,65 @@ describe('draftProblems: drafts are held to the facts and the question', () => {
   });
 });
 
+describe('the honesty check tells related claims apart', () => {
+  const bullet = (original: string, rewrite: string) => rewriteProblems({ original, rewrite, facts: [], profileSkills: [], forbidden: [], maxChars: 200 });
+  const jdWants = (k: string) => ({ mustHave: [k], niceToHave: [], keywords: [] });
+  const has = (said: string) => [{ term: said, said, key: canonical(said) }];
+
+  it.each([
+    ['version control', 'GitHub'],
+    ['CI', 'CI/CD'],
+    ['experimentation', 'A/B testing'],
+    ['APIs', 'REST APIs'],
+  ])('%s does not back up %s, although they match for the score', (a, b) => {
+    expect(bullet(`Used ${a} at work`, `Used ${b} at work`).join()).toContain(b);
+    expect(draftProblems({ text: `I used ${b} at work.`, question: 'What do you know?', facts: [`Used ${a} at work`] }).join()).toContain(b);
+    expect(matchKeywords(jdWants(b), has(a)).score).toBe(100);
+    expect(matchKeywords(jdWants(a), has(b)).score).toBe(100);
+  });
+  it.each([
+    ['GitHub', 'version control'],
+    ['A/B testing', 'experimentation'],
+  ])('%s does not become %s either', (a, b) => {
+    expect(bullet(`Used ${a} at work`, `Used ${b} at work`)).not.toEqual([]);
+  });
+  it('real synonyms still pass', () => {
+    expect(bullet('Used continuous integration', 'Used CI')).toEqual([]);
+    expect(bullet('Ran A/B tests', 'Ran split testing')).toEqual([]);
+    expect(bullet('Wrote RESTful APIs', 'Wrote REST APIs')).toEqual([]);
+  });
+  it('a keyword is offered for a bullet only when the bullet claims it', () => {
+    const p: Profile = { ...profile, projects: [], skills: [], experience: [{ ...profile.experience[0]!, title: 'Intern', bullets: [{ id: 'v', text: 'Kept reports under version control', tracks: [] }] }] };
+    const m = matchKeywords(jdWants('GitHub'), profileTerms(p));
+    expect(m.matched).toEqual(['GitHub']);
+    expect(planRewrites(p, m, undefined, defaultEntries(p)).requests).toEqual([]);
+  });
+
+  it.each([
+    ['Assisted with a churn dashboard', 'Built a churn dashboard', 'built'],
+    ['Helped build a churn dashboard', 'Built a churn dashboard', 'built'],
+    ['Helped design the sign-up flow', 'Designed the sign-up flow', 'designed'],
+    ['Supported the platform team', 'Architected the platform', 'architected'],
+    ['Helped raise sign-ups', 'Drove sign-ups', 'drove'],
+    ['Assisted the team that built the site', 'Built the site', 'built'],
+    ['Helped build a dashboard', 'Built a dashboard that helped sales', 'built'],
+  ])('"%s" may not become "%s"', (original, rewrite, verb) => {
+    expect(bullet(original, rewrite).join()).toContain(`says "${verb}"`);
+  });
+  it('help that stays help, and work the bullet itself claims, pass', () => {
+    expect(bullet('Helped build a churn dashboard', 'Assisted in building a churn dashboard')).toEqual([]);
+    expect(bullet('Supported 40 users and built a dashboard', 'Supported 40 users and built one dashboard')).toEqual([]);
+    expect(bullet('Made a churn dashboard', 'Built a churn dashboard')).toEqual([]);
+  });
+  it('a draft may not take credit either, unless another fact gives it', () => {
+    const draft = (facts: string[]) => draftProblems({ text: 'I built a churn dashboard.', question: 'Tell us about your work', facts });
+    expect(draft(['Assisted with a churn dashboard']).join()).toMatch(/"built".*assisted/);
+    expect(draft(['Helped build a churn dashboard'])).toHaveLength(1);
+    expect(draft(['Assisted the sales team', 'Built a churn dashboard'])).toEqual([]);
+    expect(draft(['Made a churn dashboard'])).toEqual([]);
+  });
+});
+
 describe('skills your bullets describe', () => {
   // The example profile has a "retrieval-augmented Q&A bot" bullet and no RAG skill.
   const jd = { mustHave: ['RAG', 'RAG pipelines', 'Python'], niceToHave: [], keywords: [] };

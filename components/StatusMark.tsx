@@ -17,7 +17,10 @@ export const FILL_STATUS_ONE: Record<FillStatus, string> = {
   skipped: 'left as is',
 };
 
-export function StatusMark({ status, className }: { status: FillStatus; className?: string }) {
+/** `waiting`: a fill is running and has not reached this field yet. */
+export type MarkStatus = FillStatus | 'waiting';
+
+export function StatusMark({ status, className }: { status: MarkStatus; className?: string }) {
   return (
     <svg viewBox="0 0 12 12" aria-hidden="true" data-status={status} className={cn('size-3 shrink-0', className)}>
       {status === 'filled' ? <rect width="12" height="12" rx="1.5" className="fill-filled" /> : null}
@@ -28,6 +31,7 @@ export function StatusMark({ status, className }: { status: FillStatus; classNam
         </>
       ) : null}
       {status === 'needs_you' ? <rect x="1" y="1" width="10" height="10" rx="1" strokeWidth="2" className="fill-none stroke-needs" /> : null}
+      {status === 'waiting' ? <rect x="0.75" y="0.75" width="10.5" height="10.5" rx="1" strokeWidth="1" strokeDasharray="2 1.5" className="fill-none stroke-input" /> : null}
       {status === 'skipped' ? <rect x="1" y="5" width="10" height="2" rx="1" className="fill-input" /> : null}
     </svg>
   );

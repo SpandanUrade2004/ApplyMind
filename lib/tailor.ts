@@ -8,7 +8,7 @@ import type {
   Application, Bullet, BulletReview, EducationEntry, ExperienceEntry, PinnedJd, Profile, ProjectEntry, Tailoring, TailoredResume, Track,
 } from './types';
 import {
-  canonical, forTrack, maxCharsFor, normTerm, profileTerms, rewriteProblems, skillsIn, type KeywordMatch, type RewriteCheck,
+  canonical, claimId, forTrack, maxCharsFor, normTerm, profileTerms, rewriteProblems, skillsIn, type KeywordMatch, type RewriteCheck,
 } from './validator';
 
 /** Bullets per request: a failed or slow request then only costs these few. */
@@ -74,9 +74,9 @@ export function planRewrites(p: Profile, match: KeywordMatch, track: Track | und
     const facts = factsFor(e);
     for (const b of bulletsFor(e, track)) {
       const original = b.text.trim();
-      const shown = skillsIn([original, ...facts].join(' . '), names);
+      const shown = skillsIn([original, ...facts].join(' . '), names, claimId);
       const said = ` ${normTerm(original)} `;
-      const backed = match.matched.filter((k) => shown.has(canonical(k)));
+      const backed = match.matched.filter((k) => shown.has(claimId(k)));
       const keywords = backed.filter((k) => !said.includes(` ${normTerm(k)} `));
       const review: BulletReview = { id: b.id, entryId: e.id, where: entryName(e), original, keywords, choice: 'original' };
       reviews.push(review);

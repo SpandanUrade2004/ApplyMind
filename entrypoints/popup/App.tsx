@@ -3,6 +3,7 @@ import { browser } from 'wxt/browser';
 import { LayoutDashboard, Loader2, PanelRight, RotateCcw, Wand2 } from 'lucide-react';
 import { FormStrip } from '@/components/FormStrip';
 import { Button } from '@/components/ui/button';
+import { Tooltip } from '@/components/ui/popover';
 import { Wordmark } from '@/components/Wordmark';
 import { KEY_OPTIONAL_PROVIDERS, PROVIDER_LABELS } from '@/lib/constants';
 import { summarizeCounts as summary } from '@/lib/matcher';
@@ -88,9 +89,11 @@ export default function App() {
         <Button className="flex-1" onClick={() => void fill()} disabled={busy}>
           {busy ? <Loader2 className="animate-spin" /> : <Wand2 />} Fill this form
         </Button>
-        <Button variant="outline" size="icon" onClick={() => void revert()} disabled={busy} aria-label="Revert all" title="Revert all">
-          <RotateCcw />
-        </Button>
+        <Tooltip text="Puts every field back as it was">
+          <Button variant="outline" size="icon" onClick={() => void revert()} disabled={busy} aria-label="Revert all">
+            <RotateCcw />
+          </Button>
+        </Tooltip>
       </div>
       {status ? <p className={status.kind === 'error' ? 'text-xs text-needs' : 'text-xs'}>{status.text}</p> : null}
       <Button variant="outline" onClick={() => void openSidePanel()}>

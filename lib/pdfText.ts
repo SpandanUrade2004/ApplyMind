@@ -1,8 +1,5 @@
 // Text from a PDF resume, read in the dashboard with pdfjs-dist (rule 10: never in content or background).
-import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-
-GlobalWorkerOptions.workerSrc = workerUrl;
+import { getDocument } from './pdfjs';
 
 interface Item {
   str: string;

@@ -2,7 +2,7 @@
 // Never import React, pdfjs-dist or @react-pdf/renderer here (rule 10).
 import { browser, type Browser } from 'wxt/browser';
 import { defineBackground } from 'wxt/utils/define-background';
-import { draftInputFor, draftQuestionFor, knownOpenQuestions, planAiStep, runAiStep, type DraftProgress } from '@/lib/aiStep';
+import { draftInputFor, draftQuestionFor, fillPlaceholders, knownOpenQuestions, planAiStep, runAiStep, type DraftProgress } from '@/lib/aiStep';
 import type { DraftContext } from '@/lib/draftFacts';
 import { CircuitBreaker, createLimiter, type BreakerState } from '@/lib/breaker';
 import { DRAFT_CONCURRENCY, draftQuestion } from '@/lib/draftStream';
@@ -16,12 +16,15 @@ import { planAnswerChanges, type CapturedField } from '@/lib/answers';
 import { db, getProfile } from '@/lib/db';
 import { debug } from '@/lib/debug';
 import { isConfigured, runTask, testConnection, type TaskResult } from '@/lib/llm';
-import { countDecisions, matchByRules, summarizeCounts, type FillCounts } from '@/lib/matcher';
+import { countDecisions, isWritten, matchByRules, summarizeCounts, type FillCounts } from '@/lib/matcher';
 import {
+  AI_OFF_NOTE,
   applyKey,
   fillStateKey,
   isMessage,
+  progressKey,
   stageKey,
+  type EditAction,
   type EditResult,
   type FillReportItem,
   type FlushTrigger,
@@ -29,6 +32,7 @@ import {
   type Message,
   type MessageType,
   type PageReport,
+  type ProgressMark,
   type PinResult,
   type ContentApi,
   type ResponseOf,
@@ -43,7 +47,7 @@ import { identityForRedaction, parseIdentity } from '@/lib/resume';
 import { draftContext, pinApplies, scoreFor, withJd } from '@/lib/jdUse';
 import { applyRewrites, defaultEntries, keepChoices, planRewrites, resumeFileName } from '@/lib/tailor';
 import { guessTrack } from '@/lib/validator';
-import { makeRedactor } from '@/lib/redact';
+import { makeRedactor, removeCompany } from '@/lib/redact';
 import { getSettings } from '@/lib/settings';
 import { siteKey } from '@/lib/sites';
 import type { Application } from '@/lib/types';
@@ -105,6 +109,15 @@ async function setStage(tabId: number | undefined, text: string | null): Promise
   else await browser.storage.session.set({ [stageKey(tabId)]: text });
 }
 
+/** The form strip of fills that are running, by tab. Only written while that fill runs, so a late message changes nothing. */
+const progress = new Map<number, Map<string, ProgressMark>>();
+
+async function endProgress(tabId: number): Promise<void> {
+  progress.delete(tabId);
+  await setStage(tabId, null);
+  await browser.storage.session.remove(progressKey(tabId));
+}
+
 /** Drafts being written per form fill. In memory: a restarted worker loses them, and the page says so. */
 const draftJobs = new Map<string, { progress: DraftProgress; earlier: string[] }>();
 const DRAFT_JOB_TTL_MS = 5 * 60_000;
@@ -151,8 +164,7 @@ function prefetchDrafts(
   const past = keepAlive(async () => {
     if (!(await db.answers.count())) return new Map<string, PastAnswer[]>();
     const emb = await embedLabels(open.map((f) => f.label));
-    if (!emb.ok) return new Map<string, PastAnswer[]>();
-    const vectors = new Map(open.map((f, i) => [f.fieldId, emb.vectors[i]!]));
+    const vectors = emb.ok ? new Map(open.map((f, i) => [f.fieldId, emb.vectors[i]!])) : undefined;
     const t = { autoFill: settings.autoFillThreshold, suggest: settings.suggestThreshold };
     return matchFromBank(open, decisions, vectors, await db.answers.toArray(), t).pastAnswers;
   }).catch(() => new Map<string, PastAnswer[]>());
@@ -310,6 +322,9 @@ async function setBadge(tabId: number, counts: FillCounts | null, problem?: stri
 async function recordFill(tabId: number, url: string, startedAt: number, frames: Array<Extract<FrameFillResult, { ok: true }>>, add: boolean): Promise<TabFillState> {
   const session = await updateSession(tabId, async (s) => {
     let next = s ?? startSession(undefined, url, startedAt);
+    // Filled again on the same page: what it says now replaces the job description read before.
+    const reread = frames.flatMap((f) => (f.page.jd && f.page.pageId in next.pages ? [f.page.jd] : [])).sort((a, b) => b.length - a.length)[0];
+    if (reread) next = { ...next, jdText: reread };
     for (const f of frames) {
       if (f.items.length) next = withPage(next, f.page.pageId, f.page.metrics, Date.now());
       next = withNames(next, { ...f.page.job, ...(f.page.jd ? { jd: f.page.jd } : {}) }, f);
@@ -317,10 +332,17 @@ async function recordFill(tabId: number, url: string, startedAt: number, frames:
     return { next, result: next };
   });
   const key = fillStateKey(tabId);
-  const prev = add ? ((await browser.storage.session.get(key))[key] as TabFillState | undefined) : undefined;
-  const fresh = frames.flatMap((f) => f.items);
-  const ids = new Set(fresh.map((i) => i.fieldId));
-  const items = [...(prev?.items ?? []).filter((i) => !ids.has(i.fieldId)), ...fresh];
+  const last = (await browser.storage.session.get(key))[key] as TabFillState | undefined;
+  const prev = add ? last : undefined;
+  const before = new Map(last?.items.map((i) => [i.fieldId, i]));
+  // Fill again leaves filled fields alone: they keep their mark while they still hold what ApplyMind put there.
+  const fresh = frames.flatMap((f) => f.items).map((i) => {
+    const b = before.get(i.fieldId);
+    return i.status === 'skipped' && b && (b.status === 'filled' || b.status === 'suggested') && b.value?.trim() === i.value ? b : i;
+  });
+  const byId = new Map(fresh.map((i) => [i.fieldId, i]));
+  const old = prev?.items ?? [];
+  const items = [...old.map((i) => byId.get(i.fieldId) ?? i), ...fresh.filter((i) => !old.some((o) => o.fieldId === i.fieldId))];
   const aiNote = frames.find((f) => f.aiNote)?.aiNote;
   const state: TabFillState = {
     url,
@@ -336,6 +358,44 @@ async function recordFill(tabId: number, url: string, startedAt: number, frames:
   await setBadge(tabId, state.counts);
   return state;
 }
+
+async function fillStateOf(tabId: number): Promise<TabFillState | undefined> {
+  const key = fillStateKey(tabId);
+  return (await browser.storage.session.get(key))[key] as TabFillState | undefined;
+}
+
+/** Changes one field in the tab's stored results, and the counts with it. */
+async function updateItem(tabId: number, fieldId: string, change: (i: FillReportItem) => FillReportItem): Promise<void> {
+  const state = await fillStateOf(tabId);
+  if (!state) return;
+  const items = state.items.map((i) => (i.fieldId === fieldId ? change(i) : i));
+  const next: TabFillState = { ...state, items, counts: countDecisions(items) };
+  await browser.storage.session.set({ [fillStateKey(tabId)]: next });
+  await setBadge(tabId, next.counts);
+}
+
+/** Runs an edit in the frame that has the field. */
+async function editOnPage(tabId: number, fieldId: string, action: EditAction, value?: string, was?: string): Promise<EditResult> {
+  try {
+    const results = await browser.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      func: (id: string, act: EditAction, v: string | null, w: string | null) =>
+        window.__applymind?.edit(id, act, v ?? undefined, w ?? undefined) ?? Promise.resolve({ ok: false as const, error: 'not loaded', missing: true }),
+      args: [fieldId, action, value ?? null, was ?? null],
+    });
+    const found = results.map((r) => r.result as EditResult | undefined).find((r) => r && (r.ok || !r.missing));
+    return found ?? { ok: false, error: 'Field not found on this page — fill again.' };
+  } catch (e) {
+    debug('editField failed', e);
+    return { ok: false, error: UNREACHABLE };
+  }
+}
+
+async function readJdIn(tabId: number): Promise<Array<ReturnType<ContentApi['readJd']>>> {
+  const results = await browser.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => window.__applymind?.readJd() });
+  return results.map((x) => x.result as ReturnType<ContentApi['readJd']> | undefined).filter((x) => !!x);
+}
+const longestJd = (found: Array<ReturnType<ContentApi['readJd']>>) => found.filter((f) => f.jd).sort((a, b) => b.jd!.text.length - a.jd!.text.length)[0];
 
 async function saveAnswers(url: string, entries: CapturedField[], tabId?: number): Promise<SaveAnswersResult> {
   const profile = await getProfile();
@@ -383,13 +443,12 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     let found: Array<ReturnType<ContentApi['readJd']>> = [];
     try {
       await ensureContent(tab.id);
-      const results = await browser.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: () => window.__applymind?.readJd() });
-      found = results.map((x) => x.result as ReturnType<ContentApi['readJd']> | undefined).filter((x): x is ReturnType<ContentApi['readJd']> => !!x);
+      found = await readJdIn(tab.id);
     } catch (e) {
       debug('pinJdTab failed', e);
       return { ok: false, error: UNREACHABLE };
     }
-    const best = found.filter((f) => f.jd).sort((a, b) => b.jd!.text.length - a.jd!.text.length)[0];
+    const best = longestJd(found);
     if (!best?.jd) return { ok: false, error: 'No job description found on this page. Copy it and use “Paste JD” instead.' };
     const job = found.find((f) => f.job.company || f.job.role)?.job ?? {};
     return pin({ text: best.jd.text, url: tab.url!, source: best.jd.source, ...(job.company ? { company: job.company } : {}), ...(job.role ? { role: job.role } : {}) });
@@ -483,17 +542,13 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
       const bank = await keepAlive(async () => {
         await embedStaleAnswers(false);
         const emb = await embedLabels(candidates.map((f) => f.label));
-        if (!emb.ok) return emb;
-        const vectors = new Map(candidates.map((f, i) => [f.fieldId, emb.vectors[i]!]));
-        return { ok: true as const, ...matchFromBank(fields, decisions, vectors, await db.answers.toArray(), { autoFill: settings.autoFillThreshold, suggest: settings.suggestThreshold }) };
+        const vectors = emb.ok ? new Map(candidates.map((f, i) => [f.fieldId, emb.vectors[i]!])) : undefined;
+        return { ...(emb.ok ? {} : { problem: emb.error }), ...matchFromBank(fields, decisions, vectors, await db.answers.toArray(), { autoFill: settings.autoFillThreshold, suggest: settings.suggestThreshold }) };
       });
-      if (bank.ok) {
-        decisions = bank.decisions;
-        pastAnswers = bank.pastAnswers;
-        await markUsed(bank.usedAnswerIds);
-      } else {
-        notes.push(`${bank.error} The answer bank was skipped this time.`);
-      }
+      decisions = bank.decisions;
+      pastAnswers = bank.pastAnswers;
+      await markUsed(bank.usedAnswerIds);
+      if (bank.problem) notes.push(`The matching model could not load, so saved answers were used only for questions worded the same. (${bank.problem})`);
     }
 
     // Step 4: two batched AI requests in parallel — classify (15 s) and drafts (30 s). Classification goes back
@@ -503,7 +558,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     const note = () => (notes.length ? { aiNote: notes.join(' ') } : {});
     if (!plan) return { ok: true, decisions, ...note() };
     if (!isConfigured(settings)) {
-      notes.push('AI is not set up, so unknown questions were left for you (Settings → provider, model, key).');
+      notes.push(AI_OFF_NOTE);
       return { ok: true, decisions, ...note() };
     }
     const done = decisions.filter((d) => d.status === 'filled' || d.status === 'suggested').length;
@@ -565,14 +620,55 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     return { ok: true };
   },
 
-  locateField: async ({ tabId, fieldId }) => {
+  fillProgress: async ({ marks }, sender) => {
+    const tabId = sender.tab?.id;
+    const all = tabId === undefined ? undefined : progress.get(tabId);
+    if (tabId === undefined || !all) return { ok: true };
+    for (const m of marks) all.set(m.id, m);
+    await browser.storage.session.set({ [progressKey(tabId)]: [...all.values()] });
+    return { ok: true };
+  },
+
+  redraftField: async ({ tabId, fieldId, change }) => {
+    const [profile, settings, state] = await Promise.all([getProfile(), getSettings(), fillStateOf(tabId)]);
+    if (!profile) return { ok: false, error: NO_PROFILE };
+    const item = state?.items.find((i) => i.fieldId === fieldId);
+    if (!state || !item) return { ok: false, error: 'Field not found on this page — fill again.' };
+    if (!isWritten(item)) return { ok: false, error: 'Only written answers can be drafted.' };
+    const here = await handlers.locateField!({ type: 'locateField', tabId, fieldId, focus: false }, {} as Sender);
+    if (!here.ok) return here;
+
+    // The user's own wording goes out like a past answer: redacted, and without the company's name.
+    const redactor = makeRedactor(profile.identity);
+    const current = removeCompany(redactor.redact(here.value.trim()), state.company);
+    const jd = longestJd(await readJdIn(tabId).catch(() => []))?.jd?.text;
+    const context = draftContext(await db.pinnedJd.get('current'), jd, state.url, Date.now());
+    const question = draftQuestionFor({ fieldId, kind: 'textarea', label: item.label, required: false, currentValue: '', ...(item.maxLength ? { maxLength: item.maxLength } : {}) });
+    const res = await startDraft(draftInputFor({ ...question, ...(current ? { current, change } : {}) }, profile, context), { settings, identity: profile.identity });
+    if (!res.ok) return { ok: false, error: res.detail ? `The new draft was not used: ${res.detail}. Your text is unchanged.` : res.error };
+    const draft = res.output.drafts[0];
+    if (!draft?.text.trim() || draft.confidence <= 0) return { ok: false, error: 'Your profile says too little about this for a draft. Your text is unchanged.' };
+    const text = fillPlaceholders(redactor.restore(draft.text.trim()), state.company ?? res.output.company ?? undefined, state.role ?? res.output.role ?? undefined);
+    if (item.maxLength && text.length > item.maxLength) return { ok: false, error: `The new draft was longer than ${item.maxLength} characters. Your text is unchanged.` };
+
+    const done = await editOnPage(tabId, fieldId, 'redraft', text, here.value);
+    if (!done.ok) return done;
+    await updateItem(tabId, fieldId, (i) => ({
+      ...i, status: 'suggested', value: done.value, source: 'ai', confidence: draft.confidence,
+      usedFacts: draft.usedFacts.map(redactor.restore), note: `AI draft (${draft.confidence.toFixed(2)}) — review before submitting`,
+    }));
+    return done;
+  },
+
+  locateField: async ({ tabId, fieldId, focus = true }) => {
     try {
       const results = await browser.scripting.executeScript({
         target: { tabId, allFrames: true },
-        func: (id: string) => window.__applymind?.locate(id) ?? false,
-        args: [fieldId],
+        func: (id: string, f: boolean) => window.__applymind?.locate(id, f) ?? null,
+        args: [fieldId, focus],
       });
-      return results.some((r) => r.result === true) ? { ok: true } : { ok: false, error: 'This field is no longer on the page. Click Fill again.' };
+      const here = results.map((r) => r.result as { value: string } | null | undefined).find((r) => !!r);
+      return here ? { ok: true, value: here.value } : { ok: false, error: 'This field is no longer on the page. Click Fill again.' };
     } catch (e) {
       debug('locateField failed', e);
       return { ok: false, error: UNREACHABLE };
@@ -588,6 +684,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     const startedAt = Date.now();
     const id = tab.id;
     await updateSession(id, async (s) => ({ next: startSession(s, tab.url!, startedAt), result: undefined }));
+    progress.set(id, new Map());
     await setStage(tab.id, 'Scanning the form…');
     let results: Array<{ result?: unknown }>;
     try {
@@ -599,10 +696,10 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
       });
     } catch (e) {
       debug('fillTab executeScript failed', e);
-      await setStage(tab.id, null);
+      await endProgress(id);
       return { ok: false, error: UNREACHABLE };
     }
-    await setStage(tab.id, null);
+    await endProgress(id);
 
     const frames = results.map((r) => r.result as FrameFillResult | undefined).filter((r): r is FrameFillResult => !!r);
     const ok = frames.filter((f): f is Extract<FrameFillResult, { ok: true }> => f.ok);
@@ -680,33 +777,15 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
   },
 
   editField: async ({ tabId, fieldId, action, value }) => {
-    let result: EditResult = { ok: false, error: 'Field not found on this page — fill again.' };
-    try {
-      const results = await browser.scripting.executeScript({
-        target: { tabId, allFrames: true },
-        func: (id: string, act: 'accept' | 'clear' | 'set', v: string | undefined) =>
-          window.__applymind?.edit(id, act, v) ?? Promise.resolve({ ok: false as const, error: 'not loaded', missing: true }),
-        args: [fieldId, action, value],
-      });
-      const found = results.map((r) => r.result as EditResult | undefined).find((r) => r && (r.ok || !r.missing));
-      if (found) result = found;
-    } catch (e) {
-      debug('editField failed', e);
-      return { ok: false, error: UNREACHABLE };
-    }
+    const item = (await fillStateOf(tabId))?.items.find((i) => i.fieldId === fieldId);
+    // Uploads and consent are the user's own act on the page, never a value set from here.
+    if (action === 'set' && (item?.kind === 'file' || item?.fieldType === 'consent_checkbox')) return { ok: false, error: 'Do this one on the page yourself.' };
+    const result = await editOnPage(tabId, fieldId, action, value);
     if (!result.ok) return result;
-    const key = fillStateKey(tabId);
-    const state = (await browser.storage.session.get(key))[key] as TabFillState | undefined;
-    if (state) {
-      const items = state.items.map((i): FillReportItem => {
-        if (i.fieldId !== fieldId) return i;
-        if (action === 'clear') return { ...i, status: 'needs_you', value: undefined, note: 'Cleared by you' };
-        return { ...i, status: 'filled', value: result.ok ? result.value : i.value, note: action === 'accept' ? 'Accepted by you' : 'Edited by you' };
-      });
-      const next: TabFillState = { ...state, items, counts: countDecisions(items) };
-      await browser.storage.session.set({ [key]: next });
-      await setBadge(tabId, next.counts);
-    }
+    await updateItem(tabId, fieldId, (i) => {
+      if (action === 'clear') return { ...i, status: 'needs_you', value: undefined, usedFacts: undefined, note: 'Cleared by you' };
+      return { ...i, status: 'filled', value: result.value, note: action === 'accept' ? 'Accepted by you' : 'Edited by you' };
+    });
     return result;
   },
 };
@@ -743,8 +822,9 @@ export default defineBackground(() => {
   browser.tabs.onUpdated.addListener((tabId, info) => {
     if (info.status !== 'loading') return;
     dropPrefetched(tabId);
-    void browser.storage.session.remove([fillStateKey(tabId), stageKey(tabId)]);
+    progress.delete(tabId);
+    void browser.storage.session.remove([fillStateKey(tabId), stageKey(tabId), progressKey(tabId)]);
   });
   browser.tabs.onRemoved.addListener((tabId) => dropPrefetched(tabId));
-  browser.tabs.onRemoved.addListener((tabId) => void browser.storage.session.remove([fillStateKey(tabId), stageKey(tabId), applyKey(tabId)]));
+  browser.tabs.onRemoved.addListener((tabId) => void browser.storage.session.remove([fillStateKey(tabId), stageKey(tabId), progressKey(tabId), applyKey(tabId)]));
 });

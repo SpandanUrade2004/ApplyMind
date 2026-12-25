@@ -3,7 +3,7 @@
 // Open answers (draftOnly) never fill a field; they become context for an AI draft (rule 7).
 import { EMBEDDING_MODEL } from './constants';
 import { cosine } from './embedText';
-import { FIELD_TYPE_SPECS, type FieldType } from './fieldTypes';
+import { FIELD_TYPE_SPECS, normalizeLabel, type FieldType } from './fieldTypes';
 import { formatValue } from './formatter';
 import { guardMatch } from './guard';
 import type { FillDecision } from './matcher';
@@ -50,6 +50,15 @@ export function bestScore(v: number[], a: Answer): { score: number; question: st
   return best;
 }
 
+/** Same words, ignoring case, punctuation and "(required)". C, C++ and C# stay different. */
+const wordingKey = (s: string) => normalizeLabel(s.replace(/\+/g, ' plus ').replace(/#/g, ' sharp '));
+
+/** Without the matching model: only a question worded the same counts, as a full match. */
+function sameWording(label: string, a: Answer): { score: number; question: string } {
+  const question = questionTexts(a).find((q) => wordingKey(q) === wordingKey(label));
+  return question === undefined ? { score: 0, question: a.question } : { score: 1, question };
+}
+
 /** Fields the bank may try: unresolved, empty, not identity, consent or file. */
 export function bankCandidates(fields: ScannedField[], decisions: FillDecision[]): ScannedField[] {
   const byId = new Map(decisions.map((d) => [d.fieldId, d]));
@@ -66,26 +75,28 @@ function compatible(formType: FieldType | undefined, a: Answer): boolean {
   return a.fieldType === formType || a.fieldType === 'unknown' || a.fieldType === 'yes_no_generic';
 }
 
+/** `vectors` undefined = the matching model could not load: saved answers are used only for questions worded the same. */
 export function matchFromBank(
   fields: ScannedField[],
   decisions: FillDecision[],
-  vectors: Map<string, number[]>,
+  vectors: Map<string, number[]> | undefined,
   answers: Answer[],
   t: BankThresholds,
 ): BankResult {
   const fieldById = new Map(fields.map((f) => [f.fieldId, f]));
-  const bank = answers.filter(usableAnswer);
+  const bank = vectors ? answers.filter(usableAnswer) : answers;
+  const candidates = new Set(bankCandidates(fields, decisions).map((f) => f.fieldId));
   const pastAnswers = new Map<string, PastAnswer[]>();
   const used = new Set<string>();
 
   const out = decisions.map((d): FillDecision => {
     const f = fieldById.get(d.fieldId);
-    const v = vectors.get(d.fieldId);
-    if (!f || !v) return d;
+    const v = vectors?.get(d.fieldId);
+    if (!f || (vectors ? !v : !candidates.has(d.fieldId))) return d;
 
     const scored = bank
       .filter((a) => compatible(d.fieldType, a))
-      .map((a) => ({ a, ...bestScore(v, a) }))
+      .map((a) => ({ a, ...(v ? bestScore(v, a) : sameWording(f.label, a)) }))
       .filter((x) => x.score >= t.suggest)
       .sort((x, y) => y.score - x.score);
 
@@ -122,7 +133,7 @@ export function matchFromBank(
         value: formatted.value,
         source: 'bank',
         confidence: score,
-        note: `answer bank ${pct(score)}: "${question}"${why}${formatted.suggestion ? ` (${formatted.suggestion})` : ''}`,
+        note: `answer bank ${v ? pct(score) : '(same question)'}: "${question}"${why}${formatted.suggestion ? ` (${formatted.suggestion})` : ''}`,
       };
     }
     return rejected ? { ...d, note: rejected } : d;

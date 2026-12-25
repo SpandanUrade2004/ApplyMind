@@ -14,10 +14,20 @@ export function freshPin(pin: PinnedJd | undefined, now: number): PinnedJd | und
   return pin && now - pin.pinnedAt < PIN_FRESH_MS ? pin : undefined;
 }
 
-/** The pinned JD applies when the page has none of its own, or it was pinned from this same job page. */
+const MIN_COMPARABLE = 200;
+/** Two readings of one JD differ in details ("120 applicants"); two jobs share far fewer words. */
+function sameJd(a: string, b: string): boolean {
+  if (Math.min(a.length, b.length) < MIN_COMPARABLE) return true; // too short to tell: go by the address
+  const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}+#]{4,}/gu) ?? []);
+  const [x, y] = [words(a), words(b)];
+  const shared = [...x].filter((w) => y.has(w)).length;
+  return shared >= 0.6 * Math.min(x.size, y.size);
+}
+
+/** The pinned JD applies when the page has none of its own, or it was pinned from this same job page and that page still shows the same job. */
 export function pinApplies(pin: PinnedJd | undefined, pageJd: string | undefined, pageUrl: string, now: number): PinnedJd | undefined {
   const p = freshPin(pin, now);
-  return p && (!pageJd || formKey(p.url) === formKey(pageUrl)) ? p : undefined;
+  return p && (!pageJd || (formKey(p.url) === formKey(pageUrl) && (p.source === 'pasted' || sameJd(p.text, pageJd)))) ? p : undefined;
 }
 
 /** JD context for drafts: the pinned analysis, else the pinned or page text, cut short. */

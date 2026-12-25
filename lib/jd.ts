@@ -79,14 +79,15 @@ export function readJd(doc: Document, adapter?: SiteAdapter): PageJd | undefined
 /**
  * Reads the JD once per job, not once per page load: many job sites switch jobs without a reload. It is read again
  * when the address, the job's names or the page's headings change, and a page without a JD is always tried again.
+ * `fresh` always reads it again: Fill and Pin JD must see what is on the page now, even if nothing else changed.
  */
-export function createJdReader(read: typeof readJd = readJd): (doc: Document, url: string, adapter?: SiteAdapter) => PageJd | undefined {
+export function createJdReader(read: typeof readJd = readJd): (doc: Document, url: string, adapter?: SiteAdapter, fresh?: boolean) => PageJd | undefined {
   let last: { page: string; job: string; jd: PageJd } | undefined;
-  return (doc, url, adapter) => {
+  return (doc, url, adapter, fresh = false) => {
     const { company, role } = readJobInfo(doc, adapter);
     const job = company && role ? JSON.stringify([company, role]) : '';
     const page = JSON.stringify([url, company, role, doc.title, doc.querySelector('h1')?.textContent?.trim()]);
-    if (last?.page === page) return last.jd;
+    if (!fresh && last?.page === page) return last.jd;
     const jd = read(doc, adapter);
     if (jd) last = { page, job, jd };
     // The next step of the same job's form often no longer shows the JD: keep the one already read.

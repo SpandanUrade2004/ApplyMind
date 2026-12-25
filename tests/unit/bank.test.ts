@@ -136,3 +136,33 @@ describe('saving with embeddings', () => {
     expect(r.create[0]?.embedding).toHaveLength(384);
   });
 });
+
+describe('when the matching model cannot load', () => {
+  const without = (fields: ScannedField[], answers = BANK) => {
+    const decisions = matchByRules(fields, profile);
+    return matchFromBank(fields, decisions, undefined, answers, T);
+  };
+
+  it('uses saved answers only for questions worded the same', () => {
+    const out = without([field('a', 'Are you open for unpaid roles *'), field('b', 'Would you take an unpaid position?'), field('c', 'Work preference')]);
+    expect(out.decisions[0]).toMatchObject({ status: 'filled', value: 'No', source: 'bank' });
+    expect(out.decisions[1]).toMatchObject({ status: 'needs_you' });
+    expect(out.decisions[2]).toMatchObject({ status: 'suggested', value: 'Full time' }); // changes over time: still checked
+    expect(out.usedAnswerIds).toEqual(['unpaid', 'pref']);
+  });
+
+  it('also for answers not embedded yet and for other wordings kept by a merge', () => {
+    const merged = answer({ id: 'm', question: 'Shift', answer: 'Day', embedding: [], embeddingModel: '', variants: [{ question: 'Preferred shift timing', embedding: [] }] });
+    expect(without([field('a', 'Preferred shift timing')], [merged]).decisions[0]).toMatchObject({ status: 'filled', value: 'Day' });
+  });
+
+  it('keeps C and C++ apart, leaves identity alone, and never pastes an open answer', () => {
+    const c = answer({ id: 'c', question: 'Years of practice with C', answer: '3', embedding: vec(5) });
+    expect(without([field('a', 'Years of practice with C++')], [c]).decisions[0]).toMatchObject({ status: 'needs_you' });
+    const open = without([field('w', 'Why do you want to join {COMPANY}?', 'textarea')]);
+    expect(open.decisions[0]).toMatchObject({ status: 'needs_you' });
+    expect(open.pastAnswers.get('w')).toHaveLength(1);
+    const mail = answer({ id: 'e', question: 'Father’s email', answer: 'x', embedding: vec(6) });
+    expect(without([field('e', 'Email', 'email')], [mail]).decisions[0]).toMatchObject({ source: 'profile' });
+  });
+});

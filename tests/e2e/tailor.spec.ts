@@ -39,19 +39,34 @@ test('tailor, review, export and keep a resume version', async ({ context, extPa
   }, `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`);
 
   const panel = await context.newPage();
+  const loaded: string[] = [];
+  panel.on('request', (r) => loaded.push(r.url()));
   await panel.setViewportSize({ width: 420, height: 1400 });
   await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+  await panel.getByRole('tab', { name: 'Job' }).click();
   await panel.getByRole('button', { name: 'Paste JD' }).click();
   await panel.getByLabel('Job description text').fill(JD);
   await panel.getByRole('button', { name: 'Pin this text' }).click();
   await expect(panel.getByText('/ 100 match')).toBeVisible();
 
+  // How the score was worked out: 3 of 4 required skills at 2 points, 0 of 1 nice to have.
+  await panel.getByText('How the score was worked out').click();
+  await expect(panel.getByText(/^Total: \d+ of 9 points = \d+$/)).toBeVisible();
+  await panel.screenshot({ path: info.outputPath('job.png'), fullPage: true });
+
+  // The PDF code is not loaded before the Resume tab is opened.
+  const pdfCode = () => loaded.filter((u) => /pdf/i.test(u));
+  expect(loaded.length).toBeGreaterThan(0); // the list does see the panel's own scripts
+  expect(pdfCode()).toEqual([]);
+  await panel.getByRole('tab', { name: 'Resume' }).click();
   const card = panel.getByRole('region', { name: 'Tailor resume' });
   await card.getByRole('button', { name: 'Tailor resume' }).click();
   await expect(card.getByText('not accepted yet')).toBeVisible({ timeout: 20_000 });
   // The invented tool was refused and explained; the honest one waits for the user.
   await expect(card.getByText('Rewrite refused, original kept:')).toBeVisible();
   await expect(card).toContainText('adds "Docker"');
+  await expect(card.getByRole('img', { name: 'Page 1 of 1 of your resume' })).toBeVisible({ timeout: 20_000 });
+  expect(pdfCode().join()).toMatch(/pdfPreview/);
   await panel.screenshot({ path: info.outputPath('review.png'), fullPage: true });
   await card.getByRole('button', { name: 'Accept' }).click();
   await expect(card.getByText('Accepted', { exact: true })).toBeVisible();

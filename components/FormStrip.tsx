@@ -1,24 +1,25 @@
 // The form strip: one mark per field, in page order, so any form can be read at a glance.
 import { useRef, useState, type KeyboardEvent } from 'react';
-import type { FillStatus } from '@/lib/matcher';
+import { Tooltip } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
-import { FILL_STATUS_ONE, StatusMark } from './StatusMark';
+import { FILL_STATUS_ONE, StatusMark, type MarkStatus } from './StatusMark';
 
 export interface StripField {
   id: string;
   label: string;
-  status: FillStatus;
+  status: MarkStatus;
 }
 
 function describe(fields: StripField[]): string {
-  const n = (s: FillStatus) => fields.filter((f) => f.status === s).length;
+  const n = (s: MarkStatus) => fields.filter((f) => f.status === s).length;
   const parts = [`${n('filled')} filled`, `${n('suggested')} to check`, `${n('needs_you')} need you`];
   if (n('skipped')) parts.push(`${n('skipped')} left as is`);
+  if (n('waiting')) parts.push(`${n('waiting')} still to do`);
   return `${fields.length} fields: ${parts.join(', ')}`;
 }
 
-/** With `onSelect` each mark is a button; the strip is one Tab stop and the arrow keys move along it. */
-export function FormStrip({ fields, onSelect, className }: { fields: StripField[]; onSelect?: (id: string) => void; className?: string }) {
+/** With `onSelect` each mark is a button; the strip is one Tab stop and the arrow keys move along it. `current` is the field in review. */
+export function FormStrip({ fields, onSelect, current: currentId, className }: { fields: StripField[]; onSelect?: (id: string) => void; current?: string; className?: string }) {
   const [at, setAt] = useState(0);
   const root = useRef<HTMLDivElement>(null);
   if (!fields.length) return null;
@@ -47,20 +48,21 @@ export function FormStrip({ fields, onSelect, className }: { fields: StripField[
   return (
     <div ref={root} role="group" aria-label={describe(fields)} className={row} onKeyDown={onKeyDown}>
       {fields.map((f, i) => {
-        const name = `${f.label || '(no label)'}: ${FILL_STATUS_ONE[f.status]}`;
+        const name = `${f.label || '(no label)'}: ${f.status === 'waiting' ? 'still to do' : FILL_STATUS_ONE[f.status]}`;
         return (
-          <button
-            key={f.id}
-            type="button"
-            aria-label={name}
-            title={name}
-            tabIndex={i === current ? 0 : -1}
-            onFocus={() => setAt(i)}
-            onClick={() => onSelect(f.id)}
-            className="cursor-pointer rounded-sm p-0.5 hover:bg-muted focus-visible:outline-offset-0"
-          >
-            <StatusMark status={f.status} className="size-3.5" />
-          </button>
+          <Tooltip key={f.id} text={name} repeatsName>
+            <button
+              type="button"
+              aria-label={name}
+              aria-current={f.id === currentId ? 'true' : undefined}
+              tabIndex={i === current ? 0 : -1}
+              onFocus={() => setAt(i)}
+              onClick={() => onSelect(f.id)}
+              className="cursor-pointer rounded-sm p-0.5 hover:bg-muted focus-visible:outline-offset-0 aria-[current=true]:outline-2 aria-[current=true]:-outline-offset-1 aria-[current=true]:outline-primary"
+            >
+              <StatusMark status={f.status} className="size-3.5" />
+            </button>
+          </Tooltip>
         );
       })}
     </div>

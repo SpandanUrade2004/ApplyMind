@@ -66,6 +66,19 @@ describe('createJdReader', () => {
   };
   const ashby = pickAdapter('https://jobs.ashbyhq.com/acme/1');
 
+  it('Fill and Pin JD read it again even when nothing else on the page changed', () => {
+    const { read, reads } = setup();
+    const page = doc(job('Data Analyst', 'First job.'));
+    read(page, 'https://x.example/jobs');
+    page.querySelector('section')!.textContent = `Second job. ${JD_BODY}`;
+    expect(read(page, 'https://x.example/jobs')!.text).toContain('First job.'); // saving metrics may use the last reading
+    expect(read(page, 'https://x.example/jobs', undefined, true)!.text).toContain('Second job.');
+    expect(read(page, 'https://x.example/jobs')!.text).toContain('Second job.');
+    expect(reads()).toBe(2);
+    page.querySelector('section')!.remove();
+    expect(read(page, 'https://x.example/jobs', undefined, true)).toBeUndefined();
+  });
+
   it('gives the new description when the job changes without a reload', () => {
     const { read, reads } = setup();
     const page = doc(job('Data Analyst', 'First job.'));
@@ -168,6 +181,15 @@ describe('pinned JD', () => {
     expect(jdForDrafts(undefined, 'P'.repeat(5000), 'https://x', now)).toHaveLength(1500);
     expect(draftContext(pin, undefined, 'https://x', now)).toEqual({ jdSummary: 'Role: Data Analyst. Requires: SQL.', track: 'data_science' });
     expect(draftContext(pin, 'Other JD', 'https://other.example/job', now)).toEqual({ jdSummary: 'Other JD' }); // not the pinned job's track
+  });
+
+  it('is not used once the same address shows another job', () => {
+    const sales = 'Sell software to banks. Requirements: cold calling, negotiation, travel across Maharashtra, target ownership, client meetings. '.repeat(3);
+    const data = 'Analyse product usage. Requirements: Python, dashboards, statistics, experiment design, clear writing for product teams. '.repeat(3);
+    const p = { ...pin, text: data };
+    expect(pinApplies(p, `${data} 120 applicants, posted 2 days ago`, pin.url, now)).toBe(p);
+    expect(pinApplies(p, sales, pin.url, now)).toBeUndefined();
+    expect(pinApplies({ ...p, source: 'pasted' }, sales, pin.url, now)).toBeDefined(); // the user chose that text
   });
 
   it('adds JD text, track and match score to a logged application, keeping edits', () => {

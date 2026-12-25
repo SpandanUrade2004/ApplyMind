@@ -372,12 +372,20 @@ Before filling, fit each value to its control:
 
 A `MutationObserver` on `document.body` (debounced 400 ms) detects newly mounted fields (Naukri recruiter questionnaires that reveal one question at a time, multi-section Google Forms). Show a small floating "Fill" chip next to new fields; clicking it runs the pipeline for just those fields (still batched per click). Respect `settings.assistMode`.
 
-### 8.7 Side panel UX
+### 8.7 Side panel UX (v2.0)
 
-- Staged status line: "Loading local embeddings → 8 fields matched locally → Classifying 4 fields… → Done". Disable the Fill button while running (no double calls).
-- Per-field list: label, value, source, confidence, accept / edit / clear.
-- Buttons: **Fill**, **Revert all**, **Save answers**, **Disable on this site**, **Pin JD**, **Tailor resume**.
-- Duplicate warning banner if `applications` has the same company + role (case-insensitive) within 60 days.
+- Three tabs: **Fill** (opens first), **Job** and **Resume**. Seldom-used actions are in one menu: Fill again, Revert all, Save answers, Mark as applied, Turn off on this site, Dashboard.
+- **One main button** that follows the state: "Fill this form" → "Review N fields" → "Ready to submit on the page" (text, not a button: the user submits). It is off while a fill runs (no double calls).
+- **Form strip** in page order, one mark per field; a click goes to that field. While filling, the marks fill in one by one with the current step in words ("Classifying 4 fields…").
+- **Lists:** Needs you, Check these, then Filled and Left as is folded. Short choices can be answered in the list.
+- **Review one by one:** one field at a time, the page scrolls to it, and dropdowns, radios and checkboxes offer the form's own options. Uploads and consent boxes are always done on the page.
+- **Review shortcuts:** Enter accepts, E edits, arrows move. They do nothing while an input, textarea, select, contenteditable or button has the focus. In a written answer, Cmd/Ctrl+Enter accepts and Enter adds a new line.
+- **AI drafts** show a character count, the facts they used, and Try again, Shorter and Longer. All three go through `draftQuestion`, so redaction and the honesty check run on every draft, and a refused one leaves the text as it was.
+- **Job tab:** Pin JD, Paste JD, track; required skills first, what the profile has against what is missing, and how the score was worked out.
+- **Resume tab:** before and after per bullet, and a live preview of the PDF pages. `pdfjs-dist` and the PDF writer load only when this tab is opened.
+- **Clear states:** no profile, no form on this page, AI not set up, AI busy, site turned off, already applied (same company + role, case-insensitive, within 60 days).
+- Pin JD and Fill always read the job description from the page again.
+- No `title` tooltips: visible text or the shared Tooltip.
 
 ---
 
@@ -470,21 +478,24 @@ const out = await extractor(texts, { pooling: 'mean', normalize: true }); // 384
 
 ## 12. Fill metrics (`lib/metrics.ts`)
 
-Per application: `fieldsTotal`, `fieldsAutoFilled` (filled and not changed by the user), `fieldsUserEdited`, `fillDurationSec` (from first Fill click to flush). Shown in the dashboard. **MVP gate** = 10 real applications with median `fillDurationSec` < 600 and auto-fill rate reported.
+Per application: `fieldsTotal`, `fieldsAutoFilled` (filled and not changed by the user), `fieldsUserEdited`, `fillDurationSec` (from first Fill click to flush). The v1 goal stays the yardstick: a median `fillDurationSec` under 600 over 10 real applications, with the auto-fill rate reported. On screen it is called "Your fill time", never "MVP gate". It is on the Tracker until Phase 6, then on Insights. Applications added by hand (Phase 4) are left out of the averages.
 
 ---
 
-## 13. Dashboard (`entrypoints/dashboard/`)
+## 13. Dashboard (`entrypoints/dashboard/`, v2.0)
 
-Left nav with pages:
+Left nav with pages. The phase that builds each part is in brackets; until then the v1.1 page stays.
 
-1. **Tracker** — table + kanban toggle of `applications`; inline status change; notes; follow-up date; filters by status/site/track; link to the resume version used; metrics columns.
-2. **Answer bank** — searchable list: question, answer, type, times used, last used; edit, delete, **merge** (pick duplicates → keep one, union of question variants), **lock**, toggle `needsConfirm`, toggle `draftOnly`; "Re-embed all".
-3. **Profile** — form editor for `Profile` incl. screening defaults and track tags; import from `data/profile.local.json`; (v2) import from PDF.
-4. **Resumes** — list of versions with JD, track, score, page count; re-download; compare two versions side by side.
-5. **Insights** (optional for v1.0) — applications per week, response rate by site and track, median fill time, most frequent missing skills (recharts).
-6. **What was sent** — `requestLog` list: time, provider, model, task, expandable redacted prompt + response.
-7. **Settings** — provider, model, API key (masked, show/hide), thresholds, Assist mode, enabled sites, ZDR toggle, Test connection, Export/Import JSON, Clear all data. Show privacy notes: Gemini free tier may use prompts to improve Google products and may be human-reviewed — a paid tier is recommended for real use; with OpenRouter enable ZDR. Recommend setting a spending limit on the API key.
+1. **Home** (Phase 4, the page the dashboard opens on) — follow-ups due today, what the profile is missing, recent applications, first-run checklist.
+2. **Tracker** (Phase 4) — table with five columns (role and company, status, applied, form strip, follow-up) and a kanban toggle; filters by status/site/track; details, notes, JD, resume used and status history in a drawer; add an application by hand; quick follow-up choices.
+3. **Profile** (Phase 5) — section list with what is missing, tag and date inputs, reorder, a Save bar and a question before unsaved edits are lost; import from JSON or PDF, reviewed item by item.
+4. **Answer bank** (Phase 5) — list and detail; edit, delete, **merge**, **lock**, `needsConfirm`, `draftOnly`, "Re-embed all"; filters and duplicate suggestions.
+5. **Resumes** (Phase 6) — versions with JD, track, score, page count and thumbnails; re-download; compare two with the changed words marked.
+6. **Insights** (Phase 6) — what changed first, then applications per week, response rate by site and track, fill time and auto-fill rate, most frequent missing skills (recharts).
+7. **What was sent** (Phase 6) — `requestLog` grouped by form: time, provider, model, task, expandable redacted prompt + response.
+8. **Settings** (Phase 6) — AI (provider, key, test), Matching (thresholds, Assist mode), Appearance, Sites, Data (Export/Import JSON, Clear all data). Show privacy notes: Gemini free tier may use prompts to improve Google products and may be human-reviewed — a paid tier is recommended for real use; with OpenRouter enable ZDR. Recommend setting a spending limit on the API key.
+
+Quick search (Ctrl/Cmd+K) over pages, applications and answers comes in Phase 6.
 
 ---
 
@@ -732,6 +743,14 @@ Record any decision not covered above (date — decision — reason).
 - 2026-12-25 — The form strip (`components/FormStrip.tsx`) shows one mark per field. It is in the popup and the side panel; Tracker rows get it in Phase 4, when applications start to store their marks.
 - 2026-12-25 — Internal names are turned into words only in `lib/labels.ts`. "MVP gate" is called "Your fill time" on screen. Stored values are unchanged.
 - 2026-12-25 — Browser tests and the demo recorder build into `.output/chrome-mv3-test` (`APPLYMIND_OUT`), so they never replace the build loaded in Chrome. `pnpm icons` draws the PNG icons from `assets/icon.svg`.
+- 2026-12-25 — Try again, Shorter and Longer (`redraftField`) go through `draftQuestion` like the first draft: the text on the page is redacted and sent as `current`, which backs up no claim. A new draft stays a suggestion; a refused one, or a text the user changed meanwhile, leaves the form as it is. draft_open_answers v1.6.0, rewrite_bullet v1.3.0: both need a new model-case run.
+- 2026-12-25 — The honesty check uses its own skill ids (`claimId` in `lib/validator.ts`): version control / GitHub, CI / CI/CD, experimentation / A/B testing and APIs / REST APIs count as the same skill for the match score, but not as the same claim. A keyword is offered for a bullet only under the stricter ids. Git and GitHub still count as one.
+- 2026-12-25 — "Assisted", "helped" or "supported" may not become "built", "designed", "architected" or "drove", in bullets and in drafts. A bullet that itself says both ("Supported 40 users and built a dashboard") may keep both in the same order; a draft may say "built" only if a fact says it without help.
+- 2026-12-25 — Fill and Pin JD always read the JD from the page again; only metrics reports use the last reading. If the next step of the same job's form shows no JD, the one already read is kept. A pinned JD is no longer used on the same address when the page shows a clearly different JD (fewer than 60% shared words).
+- 2026-12-25 — When the matching model cannot load, the side panel says so and saved answers are used only for questions worded the same (case and punctuation ignored; C and C++ stay different). The guard still runs.
+- 2026-12-25 — Review shortcuts (`lib/reviewKeys.ts`) ignore every focused control, so each field starts with the focus on its heading. Uploads and consent boxes are only confirmed in the review ("Done, next"); background refuses to set them.
+- 2026-12-25 — Fill again keeps the marks of fields that still hold what ApplyMind put there; before, they all turned into "left as is".
+- 2026-12-25 — `pdfjs-dist` is reached only through `lib/pdfjs.ts` with dynamic imports: the dashboard's resume import and the side panel's Resume tab, which is not mounted before it is opened.
 - 2026-12-13 — Draft facts describe the degree by date: a course whose end year has passed, or ends this year and it is July or later, is "Completed <degree> in <year>" (certificate pending does not matter); otherwise "<degree> student, graduating in <year>".
 - 2026-12-13 — A draft the AI wrote is used (yellow) whenever the question is open or the AI could not classify it; it is dropped only when the AI names a known type with no profile value (salary, how you heard…), because only the user knows those. `usedFacts` are compared ignoring case, spacing and trailing punctuation so formatting slips do not throw away the whole answer.
 - 2026-12-13 — Failed AI calls log the provider's raw error (name, HTTP status, message, body; never the key) next to the plain-words message, and a timeout is only reported when our own 30 s timer fired.
@@ -776,6 +795,7 @@ Claude Code: tick items as they are completed and note anything left over.
   - Phase 0 (fixes) — code done 2026-12-25 (typecheck clean, 512 unit tests, 16 e2e tests; the 2 opt-in embedding tests were not run). Done: honesty check for drafts, most relevant facts, current JD, Undo for deletes, skills in bullets.
   - Model cases (2026-12-25, with draft_open_answers v1.5.0): openai/gpt-oss-120b on Groq 50/50 (100%). One model only, as for v1.0.
   - Phase 1 (foundation) — code done 2026-12-25 (typecheck clean, 565 unit tests, 19 e2e tests; the 2 opt-in embedding tests were not run). Done: colour tokens with dark mode and a switch in Settings, Anek Latin, rebuilt and new shared controls, form strip and status marks, plain names, new icon and wordmark; every page moved onto them.
-  - Built but not used on a screen yet: tabs and menu (Phase 2), drawer (Phase 4), tooltip.
-  - Before Phase 2: update sections 8.7, 12 and 13 of this file, which still describe the old side panel, the MVP gate and the dashboard pages.
+  - Phase 2 (side panel) — code done 2026-12-25 (typecheck clean, 604 unit tests, 25 e2e tests including the real local embeddings). Done: Fill / Job / Resume tabs, one main button, review one by one with shortcuts and the form's own options, live strip while filling, new drafts, score breakdown, live PDF preview, clear states, stricter honesty check, fresh JD, fallback without the matching model.
+  - Built but not used on a screen yet: drawer (Phase 4).
+  - Before Phase 3: a new model-case run, because both writing prompts changed.
   - Waiting on the user: a try on real forms.

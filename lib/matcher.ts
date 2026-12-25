@@ -13,13 +13,23 @@ export interface FillDecision {
   label: string;
   fieldType?: FieldType;
   status: FillStatus;
-  /** Value to put in the control (already formatted). Present for filled / suggested. */
+  /** Value to put in the control (already formatted). Present for filled / suggested; for skipped, what was already there. */
   value?: string;
   source: FillSource;
   /** 0–1, for AI (and later answer-bank) results. */
   confidence?: number;
+  /** AI drafts: the profile facts the text relies on. */
+  usedFacts?: string[];
   /** Plain-words reason shown in the tooltip and side panel. */
   note?: string;
+}
+
+/** A text answer in the user's own words: these get a character count, the facts used, and Try again / Shorter / Longer. */
+export function isWritten(d: Pick<FillDecision, 'fieldType' | 'note' | 'usedFacts'> & { kind?: string }): boolean {
+  if (d.kind !== 'text' && d.kind !== 'textarea') return false;
+  const spec = d.fieldType && FIELD_TYPE_SPECS[d.fieldType];
+  if (spec?.identity) return false;
+  return spec?.group === 'open' || !!d.usedFacts?.length || /^AI draft/.test(d.note ?? '');
 }
 
 export interface MatchOptions {
@@ -70,7 +80,7 @@ export function matchField(field: ScannedField, profile: Profile, opts: MatchOpt
   // Phone widgets start with the dial code ("+91"): that is not an answer yet.
   const onlyDialCode = type === 'phone' && /^\+?\d{1,3}$/.test(field.currentValue.replace(/\s/g, ''));
   if (SKIP_IF_FILLED_KINDS.has(field.kind) && field.currentValue.trim() !== '' && !onlyDialCode) {
-    return { ...withType, status: 'skipped', note: 'Already has a value' };
+    return { ...withType, status: 'skipped', value: field.currentValue.trim(), note: 'Already has a value' };
   }
 
   if (!type) return { ...withType, status: 'needs_you', note: 'Not recognised by rules yet' };

@@ -1,8 +1,9 @@
 // Typed message contracts between content script, popup, side panel, dashboard, offscreen and background.
 import { browser } from 'wxt/browser';
 import type { CapturedField } from './answers';
-import type { FillCounts, FillDecision } from './matcher';
+import type { FillCounts, FillDecision, FillStatus } from './matcher';
 import type { ApplySession, PageMetrics } from './metrics';
+import type { DraftChange } from './prompts/draft_open_answers';
 import type { FieldKind, ScannedField } from './types';
 
 export type TestConnectionResult = { ok: true; durationMs: number; reply: string } | { ok: false; error: string };
@@ -13,6 +14,16 @@ type Fail = { ok: false; error: string };
 export interface FillReportItem extends FillDecision {
   frame: string;
   kind?: FieldKind;
+  /** The form's own choices, so the side panel can offer them. */
+  options?: string[];
+  maxLength?: number;
+}
+
+/** One mark of the form strip while a fill is running. */
+export interface ProgressMark {
+  id: string;
+  label: string;
+  status: FillStatus | 'waiting';
 }
 
 /** Company / role named on the form (from the AI call), plus a note if the AI step was skipped or failed. */
@@ -43,7 +54,8 @@ export type PinResult = { ok: true; pinned: import('./types').PinnedJd } | Fail;
  */
 export type FlushTrigger = 'submit' | 'click' | 'pagehide';
 
-export type EditAction = 'accept' | 'clear' | 'set';
+/** `redraft`: a new AI draft replaces `was`; it stays a suggestion. */
+export type EditAction = 'accept' | 'clear' | 'set' | 'redraft';
 export type EditResult = { ok: true; value: string } | { ok: false; error: string; missing?: boolean };
 
 /**
@@ -58,9 +70,9 @@ export interface ContentApi {
   report: () => PageReport & { url: string };
   /** The JD and job names on this frame's page (for Pin JD). */
   readJd: () => { url: string; jd?: { text: string; source: 'site' | 'jsonld' | 'heuristic' }; job: { company?: string; role?: string } };
-  edit: (fieldId: string, action: EditAction, value?: string) => Promise<EditResult>;
-  /** Scrolls to a field and focuses it. False when it is not in this frame. */
-  locate: (fieldId: string) => boolean;
+  edit: (fieldId: string, action: EditAction, value?: string, was?: string) => Promise<EditResult>;
+  /** Scrolls to a field, optionally focuses it, and says what it holds now. Null when it is not in this frame. */
+  locate: (fieldId: string, focus: boolean) => { value: string } | null;
 }
 
 /** Per-tab fill state kept in chrome.storage.session under `fill:<tabId>`. */
@@ -119,9 +131,13 @@ export interface MessageMap {
   };
   /** Side panel's "Mark as applied", for sites whose submit button is not recognised. */
   logApplicationTab: { req: { tabId?: number }; res: { ok: true; company: string; role: string } | Fail };
-  editField: { req: { tabId: number; fieldId: string; action: EditAction; value?: string }; res: EditResult };
-  /** Side panel: show this field on the page. */
-  locateField: { req: { tabId: number; fieldId: string }; res: { ok: true } | Fail };
+  editField: { req: { tabId: number; fieldId: string; action: Exclude<EditAction, 'redraft'>; value?: string }; res: EditResult };
+  /** Side panel: Try again, Shorter or Longer on a written answer. The text on the page is the starting point. */
+  redraftField: { req: { tabId: number; fieldId: string; change: DraftChange }; res: EditResult };
+  /** Side panel: show this field on the page. `value` is what it holds now. */
+  locateField: { req: { tabId: number; fieldId: string; focus?: boolean }; res: { ok: true; value: string } | Fail };
+  /** Content script: the strip's marks so far, while it fills. */
+  fillProgress: { req: { marks: ProgressMark[] }; res: { ok: true } };
   /**
    * Content script: should Assist mode watch this page? Yes after a Fill, and on the next page of the same form;
    * never on a page where the user has not used Fill.
@@ -154,10 +170,15 @@ export function isMessage(value: unknown): value is Message {
   return typeof value === 'object' && value !== null && typeof (value as { type?: unknown }).type === 'string';
 }
 
+/** Added to a fill's note while no AI is set up; the side panel shows its own line with a link instead. */
+export const AI_OFF_NOTE = 'AI is not set up, so unknown questions were left for you (Settings → provider, model, key).';
+
 export const fillStateKey = (tabId: number) => `fill:${tabId}`;
 /** The application being filled in a tab; survives page loads (multi-page forms). */
 export const applyKey = (tabId: number) => `apply:${tabId}`;
 export type { ApplySession };
+/** Marks of the fill that is running in a tab. */
+export const progressKey = (tabId: number) => `progress:${tabId}`;
 export const stageKey = (tabId: number) => `stage:${tabId}`;
 
 export function revertMessage(res: { reverted: number; stuck: string[] }): string {

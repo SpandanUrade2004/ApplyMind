@@ -17,6 +17,8 @@ function place(el: HTMLElement, anchor: DOMRect, align: 'start' | 'center' | 'en
 
 export interface MenuItem {
   label: string;
+  /** A second line in small print. */
+  hint?: string;
   icon?: React.ReactNode;
   onSelect: () => void;
   disabled?: boolean;
@@ -78,7 +80,10 @@ export function Menu({ label, items, children, ...button }: { label: string; ite
             )}
           >
             {item.icon}
-            {item.label}
+            <span>
+              {item.label}
+              {item.hint ? <span className="block max-w-52 text-xs text-muted-foreground">{item.hint}</span> : null}
+            </span>
           </button>
         ))}
       </div>
@@ -86,8 +91,8 @@ export function Menu({ label, items, children, ...button }: { label: string; ite
   );
 }
 
-/** Shows a short text on hover and on keyboard focus. The child keeps its own accessible name. */
-export function Tooltip({ text, children }: { text: string; children: React.ReactElement<{ 'aria-describedby'?: string }> }) {
+/** Shows a short text on hover and on keyboard focus. The child keeps its own accessible name; `repeatsName`: the text only repeats it, so it is not read twice. */
+export function Tooltip({ text, repeatsName = false, children }: { text: string; repeatsName?: boolean; children: React.ReactElement<{ 'aria-describedby'?: string }> }) {
   const anchor = React.useRef<HTMLSpanElement>(null);
   const tip = React.useRef<HTMLSpanElement>(null);
   const id = React.useId();
@@ -107,11 +112,12 @@ export function Tooltip({ text, children }: { text: string; children: React.Reac
       onBlur={hide}
       onKeyDown={(e) => e.key === 'Escape' && hide()}
     >
-      {React.cloneElement(children, { 'aria-describedby': id })}
+      {repeatsName ? children : React.cloneElement(children, { 'aria-describedby': id })}
       <span
         ref={tip}
         id={id}
         role="tooltip"
+        aria-hidden={repeatsName || undefined}
         popover="manual"
         className="pointer-events-none fixed inset-auto m-0 max-w-64 rounded-sm bg-foreground px-2 py-1 text-xs text-background"
       >

@@ -35,9 +35,9 @@ const system = `You reword resume bullets for a job-application helper. You chan
 Rules:
 1. Return one rewrite for every bullet id. Treat each bullet on its own: never move anything from one bullet to another.
 2. Work in the bullet's allowed keywords where they truthfully describe what the bullet or its facts already say. Use a keyword exactly as given. Leave out a keyword that does not fit.
-3. Never add a skill, tool, number, percentage, company, product, team size, result or responsibility that is not in that bullet or its facts. Do not add claims such as "led", "managed" or "expert".
+3. Never add a skill, tool, number, percentage, company, product, team size, result or responsibility that is not in that bullet or its facts. Do not add claims such as "led", "managed" or "expert". If the bullet says "assisted", "helped" or "supported", keep that word: never turn it into "built", "designed", "architected" or "drove".
 4. Keep every number exactly as written.
-5. maxChars is a hard limit, on one line. Change as few words as possible, never swap a short word for a longer one, and when a keyword makes the bullet longer, cut filler words elsewhere so it ends up about as long as the original. If all keywords do not fit, use only the first. Start with a strong past-tense verb. No first person, no full stop at the end unless the original has one.
+5. maxChars is a hard limit, on one line. Change as few words as possible, never swap a short word for a longer one, and when a keyword makes the bullet longer, cut filler words elsewhere so it ends up about as long as the original. If all keywords do not fit, use only the first. Start with a past-tense verb. No first person, no full stop at the end unless the original has one.
 6. If a bullet cannot be improved honestly, return its text unchanged with an empty usedKeywords.
 7. ${UNSURE_RULE} Here that means: return the bullet unchanged.
 
@@ -67,7 +67,7 @@ const tooLong = (input: RewriteBulletInput, id: string, text = ''): string[] => 
 
 export const rewriteBulletPrompt: PromptSpec<RewriteBulletInput, RewriteBulletOutput> = {
   id: 'rewrite_bullet',
-  version: '1.2.0',
+  version: '1.3.0',
   system,
   // Listed field by field so nothing else can slip into the prompt.
   buildPrompt: ({ bullets }) =>

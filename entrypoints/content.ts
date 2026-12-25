@@ -16,6 +16,7 @@ import {
   type FlushTrigger,
   type FrameFillResult,
   type PageReport,
+  type ProgressMark,
 } from '@/lib/messages';
 import { createJdReader, type PageJd } from '@/lib/jd';
 import { readJobInfo } from '@/lib/jobInfo';
@@ -43,7 +44,8 @@ const pageId = newId();
 
 /** The JD of the job on the page now (it is a full-page scan, so it is only repeated when the job changes). */
 const currentJd = createJdReader();
-const pageJd = (): PageJd | undefined => currentJd(document, location.href, pickAdapter(location.href));
+/** `fresh`: Fill and Pin JD read the page again; saving metrics may use the last reading. */
+const pageJd = (fresh = false): PageJd | undefined => currentJd(document, location.href, pickAdapter(location.href), fresh);
 
 function pageReport(): PageReport {
   const jd = pageJd()?.text;
@@ -59,7 +61,17 @@ function tooltipFor(item: FillReportItem): string {
 const lastDecision = new Map<string, string>();
 const signature = (d: FillDecision) => JSON.stringify([d.status, d.value, d.note, d.source]);
 
-async function apply(decisions: FillDecision[], kinds: Map<string, ScannedField['kind']>, frame: string): Promise<FillReportItem[]> {
+/** The strip in the side panel follows along, at most every 60 ms. */
+let marks: ProgressMark[] = [];
+let lastSent = 0;
+function progress(id: string | undefined, status: ProgressMark['status'], now = false): void {
+  marks = marks.map((m) => (m.id === id ? { ...m, status } : m));
+  if (!now && Date.now() - lastSent < 60) return;
+  lastSent = Date.now();
+  void sendMessage('fillProgress', { marks }).catch(() => undefined);
+}
+
+async function apply(decisions: FillDecision[], byId: Map<string, ScannedField>, frame: string): Promise<FillReportItem[]> {
   const items: FillReportItem[] = [];
   tracker.suppress = true;
   try {
@@ -67,7 +79,8 @@ async function apply(decisions: FillDecision[], kinds: Map<string, ScannedField[
       const h = handles.get(d.fieldId);
       if (!h) continue;
       lastDecision.set(d.fieldId, signature(d));
-      let item: FillReportItem = { ...d, frame, kind: kinds.get(d.fieldId) };
+      const f = byId.get(d.fieldId);
+      let item: FillReportItem = { ...d, frame, kind: f?.kind, ...(f?.options ? { options: f.options } : {}), ...(f?.maxLength ? { maxLength: f.maxLength } : {}) };
       if ((d.status === 'filled' || d.status === 'suggested') && d.value !== undefined) {
         const applied = await filler.setValue(h, d.value);
         // The site's suggestion may be another place of the same name: ask for a look.
@@ -76,7 +89,9 @@ async function apply(decisions: FillDecision[], kinds: Map<string, ScannedField[
       }
       filler.highlight(h, item.status, tooltipFor(item));
       items.push(item);
+      progress(d.fieldId, item.status);
     }
+    progress(undefined, 'waiting', true);
   } finally {
     tracker.suppress = false;
   }
@@ -137,14 +152,16 @@ async function fill(only?: ReadonlySet<string>): Promise<FrameFillResult> {
     tracker.suppress = false;
   }
   if (!fields.length) return { ok: true, url, items: [], page: pageReport() };
+  marks = fields.map((f) => ({ id: f.fieldId, label: f.label, status: 'waiting' }));
+  progress(undefined, 'waiting', true);
   const frame = window === window.top ? 'top' : location.host;
-  const kinds = new Map(fields.map((f) => [f.fieldId, f.kind]));
+  const byId = new Map(fields.map((f) => [f.fieldId, f]));
 
   // Step 1: fill what rules know right away, so the page is useful while the AI step runs.
-  const jd = pageJd()?.text;
+  const jd = pageJd(true)?.text;
   const rules = await sendMessage('matchFields', { fields, url, ...(jd ? { jd } : {}) });
   if (!rules?.ok) return rules ?? { ok: false, error: 'ApplyMind background did not answer — try again.' };
-  let items = await apply(rules.decisions, kinds, frame);
+  let items = await apply(rules.decisions, byId, frame);
   tracker.register(fields, handles, items);
 
   // Steps 2–4: answer bank, then one AI call for what is left; apply only the fields that changed.
@@ -154,7 +171,7 @@ async function fill(only?: ReadonlySet<string>): Promise<FrameFillResult> {
     error: e instanceof Error ? e.message : String(e),
   }));
   if (!ai?.ok) return { ok: true, url, items, page: pageReport(), aiNote: ai?.error ?? 'The answer bank / AI step did not answer — unknown questions were left for you.' };
-  items = await applyChanged(items, ai.decisions, kinds, frame, false);
+  items = await applyChanged(items, ai.decisions, byId, frame, false);
   tracker.register(fields, handles, items);
   let context = { company: ai.company, role: ai.role, aiNote: ai.aiNote };
 
@@ -176,7 +193,7 @@ async function fill(only?: ReadonlySet<string>): Promise<FrameFillResult> {
         context = { ...context, aiNote: [context.aiNote, error].filter(Boolean).join(' ') };
         break;
       }
-      items = await applyChanged(items, drafts.decisions, kinds, frame, true);
+      items = await applyChanged(items, drafts.decisions, byId, frame, true);
       tracker.register(fields, handles, items);
       context = { company: drafts.company ?? context.company, role: drafts.role ?? context.role, aiNote: drafts.aiNote };
       if (drafts.done) break;
@@ -193,7 +210,7 @@ async function fill(only?: ReadonlySet<string>): Promise<FrameFillResult> {
 async function applyChanged(
   items: FillReportItem[],
   next: FillDecision[],
-  kinds: Map<string, ScannedField['kind']>,
+  byId: Map<string, ScannedField>,
   frame: string,
   skipTyped: boolean,
 ): Promise<FillReportItem[]> {
@@ -206,11 +223,11 @@ async function applyChanged(
     }
     return !b;
   });
-  const updated = new Map((await apply(changed, kinds, frame)).map((i) => [i.fieldId, i]));
+  const updated = new Map((await apply(changed, byId, frame)).map((i) => [i.fieldId, i]));
   return items.map((i) => updated.get(i.fieldId) ?? i);
 }
 
-async function edit(fieldId: string, action: EditAction, value?: string): Promise<EditResult> {
+async function edit(fieldId: string, action: EditAction, value?: string, was?: string): Promise<EditResult> {
   const h = handles.get(fieldId);
   if (!h) return { ok: false, error: 'Field not in this frame', missing: true };
   if (action === 'accept') {
@@ -224,6 +241,18 @@ async function edit(fieldId: string, action: EditAction, value?: string): Promis
       tracker.suppress = false;
     }
     filler.highlight(h, 'needs_you', 'Cleared by you');
+  } else if (action === 'redraft') {
+    if (was !== undefined && currentValueOf(h).trim() !== was.trim()) return { ok: false, error: 'You changed this answer meanwhile, so the new draft was not used.' };
+    tracker.suppress = true;
+    try {
+      const res = await filler.setValue(h, value ?? '');
+      if (!res.ok) return { ok: false, error: res.error ?? 'Could not set this value' };
+    } finally {
+      tracker.suppress = false;
+    }
+    filler.highlight(h, 'suggested', 'AI draft — review before submitting');
+    tracker.markRedrafted(fieldId);
+    return { ok: true, value: currentValueOf(h) };
   } else {
     const res = await filler.setValue(h, value ?? '');
     if (!res.ok) return { ok: false, error: res.error ?? 'Could not set this value' };
@@ -233,12 +262,12 @@ async function edit(fieldId: string, action: EditAction, value?: string): Promis
   return { ok: true, value: currentValueOf(h) };
 }
 
-function locate(fieldId: string): boolean {
+function locate(fieldId: string, focus: boolean): { value: string } | null {
   const h = handles.get(fieldId);
-  if (!h?.container.isConnected) return false;
+  if (!h?.container.isConnected) return null;
   h.container.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  (h.choices && !h.combo && h.kind !== 'select' ? h.choices[0]?.el : h.el)?.focus({ preventScroll: true });
-  return true;
+  if (focus) (h.choices && !h.combo && h.kind !== 'select' ? h.choices[0]?.el : h.el)?.focus({ preventScroll: true });
+  return { value: currentValueOf(h) };
 }
 
 function flush(trigger: FlushTrigger): void {
@@ -304,7 +333,7 @@ export default defineContentScript({
       },
       report: () => ({ ...pageReport(), url: location.href }),
       readJd: () => {
-        const jd = pageJd();
+        const jd = pageJd(true);
         return { url: location.href, ...(jd ? { jd } : {}), job: readJobInfo(document, pickAdapter(location.href)) };
       },
       snapshot: () => {

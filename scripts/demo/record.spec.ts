@@ -116,10 +116,12 @@ test('record the demo', async ({ context, extPage, extensionId }, info) => {
   const show = (name: string) => panel.getByRole('region', { name }).evaluate((e) => e.scrollIntoView({ block: 'start' }));
 
   await frame('1. Open a job page and the ApplyMind side panel', 2200);
+  await panel.getByRole('tab', { name: 'Job' }).click();
   await panel.getByRole('button', { name: 'Pin JD' }).click();
   await expect(panel.getByText('/ 100 match')).toBeVisible();
   await show('Job description');
   await frame('2. Pin JD: see your match score and what to learn', 3500);
+  await panel.getByRole('tab', { name: 'Resume' }).click();
   await panel.getByRole('button', { name: 'Tailor resume' }).click();
   await expect(panel.getByText('not accepted yet')).toBeVisible({ timeout: 20_000 });
   await show('Tailor resume');
@@ -130,13 +132,14 @@ test('record the demo', async ({ context, extPage, extensionId }, info) => {
   await expect(panel.getByRole('button', { name: /Download PDF/ })).toBeEnabled({ timeout: 20_000 });
   await panel.getByRole('button', { name: /Download PDF/ }).scrollIntoViewIfNeeded();
   await frame('4. Accept what you like, then download an ATS-friendly PDF', 3000);
+  await panel.getByRole('tab', { name: 'Fill' }).click();
   await panel.evaluate(() => scrollTo(0, 0));
-  await frame('5. Click Fill', 1500);
-  await panel.getByRole('button', { name: 'Fill', exact: true }).click();
-  await expect(panel.getByRole('status').first()).toContainText('Done', { timeout: 30_000 });
+  await frame('5. Click Fill this form', 1500);
+  await panel.getByRole('button', { name: 'Fill this form' }).click();
+  await expect(panel.getByRole('button', { name: /^Review \d+ field/ })).toBeVisible({ timeout: 30_000 });
   await frame('6. Green: filled. Yellow: check it. Red: needs you', 4500);
-  await panel.getByRole('heading', { name: /Needs you/ }).evaluate((e) => e.scrollIntoView({ block: 'start' }));
-  await frame('7. You review everything, and you click Submit yourself', 4000);
+  await panel.getByRole('button', { name: /^Review \d+ field/ }).click();
+  await frame('7. Review one by one, then click Submit yourself', 4000);
   gif.finish();
   writeFileSync('docs/demo.gif', gif.bytes());
   ai.close();

@@ -10,7 +10,7 @@ import type { TailoredResume } from '@/lib/types';
 const parsed = parseProfileJson(readFileSync('data/profile.example.json', 'utf8'));
 if (!parsed.ok) throw new Error('profile');
 const profile = parsed.profile;
-const match = { matched: ['Python'], matchedAs: {}, missing: ['Kubernetes'], score: 50 };
+const match = { matched: ['Python'], matchedAs: {}, missing: ['Kubernetes'], score: 50, groups: [] };
 const resume = buildResume(profile, { company: 'Acme', role: 'AI Intern', url: '', text: 'jd' }, match, {
   track: 'ai_engineering', included: defaultEntries(profile, 'ai_engineering'), bullets: [],
 });

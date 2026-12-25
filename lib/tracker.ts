@@ -90,6 +90,15 @@ export class EditTracker {
     e.edited = e.value !== e.autoValue;
   }
 
+  /** ApplyMind replaced its own draft (Try again, Shorter, Longer): the new text is what the user's edits are compared with. */
+  markRedrafted(fieldId: string): void {
+    const e = this.entries.get(fieldId);
+    if (!e) return;
+    e.value = e.autoValue = currentValueOf(e.handle);
+    e.source = 'ai';
+    e.edited = false;
+  }
+
   /** Revert all put the old values back: nothing counts as auto-filled any more. */
   forgetFills(): void {
     for (const e of this.entries.values()) {

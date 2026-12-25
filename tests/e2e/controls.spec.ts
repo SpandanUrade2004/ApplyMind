@@ -166,6 +166,9 @@ test('the popup and the side panel show the form strip of the last fill', async 
   const strip = panel.getByRole('group', { name: `${counts!.total} fields: ` });
   await expect(strip.getByRole('button')).toHaveCount(counts!.total!);
   // A mark takes you to its field: the name box gets the focus.
-  await strip.getByRole('button', { name: 'Name: filled', exact: true }).click();
+  const mark = strip.getByRole('button', { name: 'Name: filled', exact: true });
+  await mark.hover();
+  await expect(panel.locator('[role="tooltip"]:popover-open')).toHaveText('Name: filled');
+  await mark.click();
   await expect(form.locator('#_systemfield_name')).toBeFocused();
 });

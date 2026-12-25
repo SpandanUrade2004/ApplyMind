@@ -68,6 +68,43 @@ describe('draftQuestion: hedged streaming', () => {
   });
 });
 
+describe('Try again, Shorter and Longer', () => {
+  const current = 'I built a churn model and I would like to do more of that work with you.';
+  const change = (how: 'again' | 'shorter' | 'longer', texts: string[]) => {
+    const m = streamModel(() => ({ text: answer(texts.length > 1 ? texts.shift()! : texts[0]!) }));
+    const i = input();
+    return { m, res: draftQuestion({ ...i, questions: [{ ...i.questions[0]!, current, change: how }] }, { ...ctx, settings: { ...settings, fallbackModel: undefined } }, { models: { slow: m }, timing: fast }) };
+  };
+
+  it('sends the current text and what to do with it', async () => {
+    const { m, res } = change('shorter', ['I built a churn model.']);
+    expect((await res).ok).toBe(true);
+    expect(JSON.stringify(m.doStreamCalls[0]!.prompt)).toMatch(/shorter.*I would like to do more/);
+  });
+
+  it('the honesty check runs on them: an invented skill is refused after one retry, with the reason', async () => {
+    for (const how of ['again', 'longer'] as const) {
+      const { m, res } = change(how, [`${current} I also run Kubernetes clusters every day.`]);
+      expect(await res).toMatchObject({ ok: false, detail: expect.stringContaining('Kubernetes') as string });
+      expect(m.doStreamCalls).toHaveLength(2);
+    }
+  });
+
+  it('what the current text claims is not a fact', async () => {
+    const { res } = change('again', ['I am an expert who built a churn model.']);
+    expect((await res).ok).toBe(false);
+  });
+
+  it('asks again when the length went the wrong way', async () => {
+    const { m, res } = change('shorter', [`${current} And even more.`, 'I built a churn model.']);
+    const r = await res;
+    expect(r.ok && r.output.drafts[0]!.text).toBe('I built a churn model.');
+    expect(JSON.stringify(m.doStreamCalls[1]!.prompt)).toContain('must be shorter');
+    expect((await change('longer', ['Too short.']).res).ok).toBe(false);
+    expect((await change('again', [current]).res).ok).toBe(false);
+  });
+});
+
 describe('circuit breaker', () => {
   it('3 failures in 10 min → the model is skipped for 15 min', async () => {
     const t = { now: 1_000_000 };

@@ -117,7 +117,7 @@ export function planAiStep(
 
 const pct = (c: number) => c.toFixed(2);
 
-function fillPlaceholders(text: string, company?: string, role?: string): string {
+export function fillPlaceholders(text: string, company?: string, role?: string): string {
   return text.replaceAll('{COMPANY}', company?.trim() || 'your organisation').replaceAll('{ROLE}', role?.trim() || 'this role');
 }
 
@@ -172,6 +172,7 @@ export function applyAiResult(
         value: text,
         source: 'ai',
         confidence: draft.confidence,
+        ...(draft.usedFacts.length ? { usedFacts: draft.usedFacts.map(opts.restore) } : {}),
         note: `AI draft (${pct(draft.confidence)}) — review before submitting`,
       };
     };
