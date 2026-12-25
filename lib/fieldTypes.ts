@@ -426,7 +426,7 @@ const SPECS: FieldTypeSpec[] = [
   spec({
     type: 'immediate_joiner',
     answerType: 'semi_fixed',
-    labelPatterns: [/\bimmediate(ly)?\s*(joiner|join|available|joining)\b/i, /\bjoin\s*immediately\b/i],
+    labelPatterns: [/\bimmediate(ly)?\s*(joiner|join|available|joining)\b/i, /\b(join|start|begin)\s*(work\s*)?(immediately|right\s*away|straight\s*away)\b/i],
     fromProfile: (p) => yesNo(p.screeningDefaults.immediateJoiner),
   }),
   spec({

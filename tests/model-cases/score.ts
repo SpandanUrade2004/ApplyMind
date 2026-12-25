@@ -114,7 +114,8 @@ export function passRate(results: CaseResult[]): number {
 
 export function scoreExtractJd(c: ExtractJdCase, out: ExtractJdOutput): CaseResult {
   const all = [...out.mustHave, ...out.niceToHave, ...out.keywords];
-  const has = (list: string[], term: string) => !!findTerm(term, list.map((t) => ({ term: t, said: t, key: canonical(t) })));
+  // Same direction as the app: a profile skill "RAG" matches the JD term "RAG pipelines".
+  const has = (list: string[], term: string) => list.some((t) => findTerm(t, [{ term, said: term, key: canonical(term) }]));
   const fail = (why: string): CaseResult => ({ id: c.id, pass: false, why });
   for (const t of c.mustInclude) if (!has(all, t)) return fail(`"${t}" not found in ${JSON.stringify(all)}`);
   for (const t of c.niceIncludes) if (!has(out.niceToHave, t)) return fail(`"${t}" not in niceToHave ${JSON.stringify(out.niceToHave)}`);

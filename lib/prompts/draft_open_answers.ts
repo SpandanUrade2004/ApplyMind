@@ -44,7 +44,7 @@ Rules:
 4. Keep each text within its maxLength in characters when one is given; otherwise aim for 60–120 words. Plain first person, no headings, no bullet points, no greetings or sign-offs.
 5. usedFacts lists the facts you relied on, copied exactly from the fact list.
 6. confidence is between 0 and 1: high when the facts answer the question well, low when they barely relate.
-7. Return one draft for every fieldId in the request, in the same order. If the facts cannot support an answer, return text "" with confidence 0.
+7. Return one draft for every fieldId in the request, in the same order. If the facts answer only part of the question, write a short answer from what they do say, claim nothing more (no results, tools or numbers they do not state) and lower the confidence. Return text "" with confidence 0 only when no fact relates to the question.
 8. Set "company" and "role" only if a question or the job summary names them, otherwise null; they fill {COMPANY} and {ROLE} on the user's side.
 9. ${UNSURE_RULE}
 
@@ -61,7 +61,7 @@ const normFact = (x: string) => x.toLowerCase().replace(/\s+/g, ' ').replace(/[.
 
 export const draftOpenAnswersPrompt: PromptSpec<DraftOpenAnswersInput, DraftOpenAnswersOutput> = {
   id: 'draft_open_answers',
-  version: '1.2.0',
+  version: '1.3.0',
   system,
   buildPrompt: ({ questions, jdSummary, facts }) =>
     [

@@ -192,3 +192,11 @@ describe('linking a version to its application', () => {
     expect(applicationFor([app('https://a.example/job', { resumeVersionId: 'v0' })], pin)).toBeUndefined();
   });
 });
+
+describe('rewrite_bullet retry feedback', () => {
+  it('quotes the refused text with the reason', () => {
+    const input = { bullets: [{ id: 'b1', text: 'Cut costs', keywords: [], facts: [], maxChars: 9 }], check: () => ['12 characters, the limit is 9'] };
+    const out = { rewrites: [{ id: 'b1', text: 'Reduced cost', usedKeywords: [] }] };
+    expect(rewriteBulletPrompt.validate!(input, out)).toEqual(['b1 ("Reduced cost"): 12 characters, the limit is 9']);
+  });
+});

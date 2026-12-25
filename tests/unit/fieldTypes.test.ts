@@ -87,6 +87,8 @@ const cases: Array<[label: string, expected: FieldType | undefined, kind?: Field
   ['Expected Stipend per month', 'expected_stipend'],
   ['Notice Period', 'notice_period'],
   ['Are you an immediate joiner?', 'immediate_joiner'],
+  ['Can you start right away?', 'immediate_joiner'],
+  ['Are you able to start work immediately?', 'immediate_joiner'],
   ['When can you start?', 'available_from'],
   ['Total Experience (in years)', 'total_experience'],
   ['Current Company', 'current_company'],

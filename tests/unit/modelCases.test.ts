@@ -72,6 +72,10 @@ describe('extract_jd scoring', () => {
     expect(scoreExtractJd(c, out(['PRDs', 'KPI', 'A/B testing', 'SQL', 'Java'], ['Figma', 'Python'])).pass).toBe(false);
     expect(scoreExtractJd(c, out(['PRDs', 'KPI', 'SQL'], ['Figma', 'Python'])).pass).toBe(false);
   });
+  it('a skill inside a longer JD term counts, as in the app; part of a skill does not', () => {
+    expect(scoreExtractJd(c, out(['PRDs', 'KPIs', 'A/B tests', 'SQL databases'], ['Figma', 'Python'])).pass).toBe(true);
+    expect(scoreExtractJd(c, out(['PRDs', 'KPIs', 'tests', 'SQL'], ['Figma', 'Python'])).pass).toBe(false);
+  });
 });
 
 describe('rewrite_bullet scoring', () => {

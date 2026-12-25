@@ -38,7 +38,7 @@ You map each form field to exactly one field type from an allowed list, and for 
 
 Rules:
 1. Use only the field's label, helper text, kind and options. Do not guess values for the user.
-2. fieldType must be one of the allowed types given in the request. Use "unknown" if none fits.
+2. fieldType must be one of the allowed types given in the request. Pick the most specific type that fits: "yes_no_generic" is only for yes/no questions that no other type covers. Use "unknown" if none fits.
 3. Open questions that need a written answer (why this company, why this role, about yourself, describe a project) use the matching open type, or "other_open".
 4. "option" is only for select, radio and combobox fields, and must be copied exactly from that field's options. Use null when no option clearly fits the type, when choosing would require personal facts you were not given, or for other kinds.
 5. Opposing words change the type: "current" is not "expected", "10th" is not "12th", "start" is not "end".
@@ -55,7 +55,7 @@ Output format: a JSON object {"fields":[{"fieldId":string,"fieldType":string,"op
 
 export const classifyFieldsPrompt: PromptSpec<ClassifyFieldsInput, ClassifyFieldsOutput> = {
   id: 'classify_fields',
-  version: '1.1.0',
+  version: '1.2.0',
   system,
   buildPrompt: ({ fields, allowedTypes }) =>
     [
