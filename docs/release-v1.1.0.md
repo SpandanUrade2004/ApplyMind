@@ -20,3 +20,13 @@
 - In the side panel, click a question to jump to it, or accept all short suggestions at once.
 
 Chrome may ask you to approve access to `jobs.ashbyhq.com` after the update.
+
+## Install or update
+
+Download `applymind-1.1.0-chrome.zip` below and unzip it. In `chrome://extensions`, turn on Developer mode, click **Load unpacked** and choose the unzipped folder. If you already have ApplyMind, replace the files in its folder and click its reload button: your data stays. Setup steps are in the [README](https://github.com/SpandanUrade2004/ApplyMind#set-up).
+
+## Known limits
+
+- Naukri, foundit and Workday have no special support yet.
+- The multi-step button has been tested on a practice page, not yet on a real multi-step form.
+- AI features need your own API key or a local model. The prompts are the same as in v1.0.0, tested on one model only (`openai/gpt-oss-120b` on Groq).
