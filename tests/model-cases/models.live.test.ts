@@ -11,7 +11,7 @@ import { parseProfileJson } from '@/lib/profile';
 import { classifyFieldsPrompt, draftOpenAnswersPrompt, extractJdPrompt, rewriteBulletPrompt } from '@/lib/prompts';
 import { assertNoPII } from '@/lib/redact';
 import { settingsSchema } from '@/lib/schemas';
-import { classifyCaseSchema, draftCaseSchema, extractJdCaseSchema, rewriteCaseSchema, rewriteInput, scoreExtractJd, scoreRewrite, PASS_RATE, passRate, scoreClassify, scoreDraft, withIdentity, type CaseResult, type DraftCase } from './score';
+import { classifyCaseSchema, draftCaseSchema, extractJdCaseSchema, rewriteCaseSchema, rewriteInput, scoreExtractJd, scoreRewrite, PASS_RATE, passRate, scoreClassify, scoreDraft, withIdentity, type CaseResult } from './score';
 
 const load = (f: string) => JSON.parse(readFileSync(`tests/model-cases/${f}.json`, 'utf8')) as unknown;
 const env = process.env;
@@ -80,21 +80,15 @@ describe('model cases (live provider)', () => {
     }
 
     const draftResults: CaseResult[] = [];
-    // Like the app: one request for all questions that share the same facts and job summary.
-    const groups = new Map<string, DraftCase[]>();
-    for (const raw of draftCaseSchema.array().parse(load('draft_open_answers'))) {
-      const c = withIdentity(raw, identity);
-      const key = JSON.stringify([c.facts, c.jdSummary ?? '']);
-      groups.set(key, [...(groups.get(key) ?? []), c]);
-    }
-    let g = 0;
-    for (const group of groups.values()) {
-      const { facts, jdSummary } = group[0]!;
-      const questions = group.map((c) => ({
+    // Like the app: one request per open question.
+    const draftCases = draftCaseSchema.array().parse(load('draft_open_answers')).map((c) => withIdentity(c, identity));
+    for (const [i, c] of draftCases.entries()) {
+      const questions = [{
         fieldId: c.id, label: c.label, ...(c.maxLength ? { maxLength: c.maxLength } : {}), ...(c.pastAnswers ? { pastAnswers: c.pastAnswers } : {}),
-      }));
-      const res = await run(`drafts ${++g} of ${groups.size}`, () => runTask(draftOpenAnswersPrompt, { questions, facts, ...(jdSummary ? { jdSummary } : {}) }, ctx));
-      draftResults.push(...group.map((c) => (res.ok ? scoreDraft(c, res.output) : { id: c.id, pass: false, why: res.error })));
+      }];
+      const res = await run(`draft ${i + 1} of ${draftCases.length}`, () =>
+        runTask(draftOpenAnswersPrompt, { questions, facts: c.facts, ...(c.jdSummary ? { jdSummary: c.jdSummary } : {}) }, ctx));
+      draftResults.push(res.ok ? scoreDraft(c, res.output) : { id: c.id, pass: false, why: res.error });
     }
 
     const jdResults: CaseResult[] = [];

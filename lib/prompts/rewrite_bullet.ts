@@ -37,7 +37,7 @@ Rules:
 2. Work in the bullet's allowed keywords where they truthfully describe what the bullet or its facts already say. Use a keyword exactly as given. Leave out a keyword that does not fit.
 3. Never add a skill, tool, number, percentage, company, product, team size, result or responsibility that is not in that bullet or its facts. Do not add claims such as "led", "managed" or "expert".
 4. Keep every number exactly as written.
-5. maxChars is a hard limit, on one line. Change as few words as possible, never swap a short word for a longer one, and when a keyword makes the bullet longer, cut filler words elsewhere so it ends up about as long as the original. Start with a strong past-tense verb. No first person, no full stop at the end unless the original has one.
+5. maxChars is a hard limit, on one line. Change as few words as possible, never swap a short word for a longer one, and when a keyword makes the bullet longer, cut filler words elsewhere so it ends up about as long as the original. If all keywords do not fit, use only the first. Start with a strong past-tense verb. No first person, no full stop at the end unless the original has one.
 6. If a bullet cannot be improved honestly, return its text unchanged with an empty usedKeywords.
 7. ${UNSURE_RULE} Here that means: return the bullet unchanged.
 
@@ -59,16 +59,22 @@ const problemsById = (input: RewriteBulletInput, out: RewriteBulletOutput) => {
   });
 };
 
+/** Models count characters badly: say how much to cut. */
+const tooLong = (input: RewriteBulletInput, id: string, text = ''): string[] => {
+  const over = text.trim().length - (input.bullets.find((b) => b.id === id)?.maxChars ?? Infinity);
+  return over > 0 ? [`${id}: remove at least ${over + 3} characters: drop words, or keep only one keyword`] : [];
+};
+
 export const rewriteBulletPrompt: PromptSpec<RewriteBulletInput, RewriteBulletOutput> = {
   id: 'rewrite_bullet',
-  version: '1.1.0',
+  version: '1.2.0',
   system,
   // Listed field by field so nothing else can slip into the prompt.
   buildPrompt: ({ bullets }) =>
     `Bullets:\n${bullets.map(({ id, text, keywords, facts, maxChars }) => JSON.stringify({ id, text, keywords, facts, maxChars })).join('\n')}`,
   schema: rewriteBulletOutputSchema,
   // The refused text is quoted: a retry starts a new request, so the model cannot see its last answer otherwise.
-  validate: (input, out) => problemsById(input, out).flatMap((r) => r.problems.map((p) => `${r.id}${r.rewrite ? ` ("${r.rewrite.text}")` : ''}: ${p}`)),
+  validate: (input, out) => problemsById(input, out).flatMap((r) => r.problems.map((p) => `${r.id}${r.rewrite ? ` ("${r.rewrite.text}")` : ''}: ${p}`).concat(tooLong(input, r.id, r.rewrite?.text))),
   // Rejected rewrites are kept in the output so the review can show why each was refused; lib/tailor.ts runs the
   // same check again and never proposes one that fails. Honest rewrites count most when picking the best answer.
   salvage: (input, out) => {

@@ -51,6 +51,8 @@ Rules:
 Examples:
 - Question "Why do you want to join us?" with facts ["Built a facial-recognition attendance system in Python"] and a JD about computer vision →
   {"fieldId":"q1","text":"I want to join {COMPANY} because the {ROLE} work on computer vision matches what I enjoy building. I built a facial-recognition attendance system in Python and would like to keep growing on real products in this area.","usedFacts":["Built a facial-recognition attendance system in Python"],"confidence":0.8}
+- Question "What did you learn from your internship?" with facts ["Built weekly sales dashboards in Excel as an operations intern"], which answer it only in part →
+  {"fieldId":"q3","text":"As an operations intern I built weekly sales dashboards in Excel, which gave me hands-on practice in turning raw sales data into something a team can read every week.","usedFacts":["Built weekly sales dashboards in Excel as an operations intern"],"confidence":0.5}
 - Question "Describe your experience leading a 50-person team" with no related facts →
   {"fieldId":"q2","text":"","usedFacts":[],"confidence":0}
 
@@ -61,7 +63,7 @@ const normFact = (x: string) => x.toLowerCase().replace(/\s+/g, ' ').replace(/[.
 
 export const draftOpenAnswersPrompt: PromptSpec<DraftOpenAnswersInput, DraftOpenAnswersOutput> = {
   id: 'draft_open_answers',
-  version: '1.3.0',
+  version: '1.4.0',
   system,
   buildPrompt: ({ questions, jdSummary, facts }) =>
     [
