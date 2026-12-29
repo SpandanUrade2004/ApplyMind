@@ -50,7 +50,7 @@ const pageJd = (fresh = false): PageJd | undefined => currentJd(document, locati
 
 function pageReport(): PageReport {
   const jd = pageJd()?.text;
-  return { pageId, metrics: tracker.metrics(), job: readJobInfo(document, pickAdapter(location.href)), ...(jd ? { jd } : {}) };
+  return { pageId, metrics: tracker.metrics(), marks: tracker.marks(), job: readJobInfo(document, pickAdapter(location.href)), ...(jd ? { jd } : {}) };
 }
 
 function tooltipFor(item: FillReportItem): string {

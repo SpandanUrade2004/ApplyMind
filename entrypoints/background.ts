@@ -243,7 +243,8 @@ function withNames(s: ApplySession, page?: JobInfo & { jd?: string }, ai?: JobIn
 }
 
 async function logApplication(session: ApplySession, now: number): Promise<Application> {
-  const built = buildApplication(session, await db.applications.where('site').equals(siteKey(session.url)).toArray(), now, newId());
+  // All of them, not only this site's: one added by hand may name another source for the same link.
+  const built = buildApplication(session, await db.applications.toArray(), now, newId());
   // JD text, match score and track from the page or the pinned JD (section 11), never overwriting edits.
   const app = withJd(built, session.jdText, await db.pinnedJd.get('current'), await getProfile(), now);
   await db.applications.put(app);
@@ -300,7 +301,7 @@ async function recordFlush(tabId: number, url: string, page: PageReport, trigger
   await updateSession(tabId, async (s) => {
     if (!s || !belongsTo(s, page.pageId, url)) return { result: undefined };
     const now = Date.now();
-    const next = withNames(withPage(s, page.pageId, page.metrics, now), { ...page.job, ...(page.jd ? { jd: page.jd } : {}) });
+    const next = withNames(withPage(s, page.pageId, page.metrics, now, page.marks), { ...page.job, ...(page.jd ? { jd: page.jd } : {}) });
     if (trigger === 'submit') await logApplication(next, now);
     return { next, result: undefined };
   });
@@ -327,7 +328,7 @@ async function recordFill(tabId: number, url: string, startedAt: number, frames:
     const reread = frames.flatMap((f) => (f.page.jd && f.page.pageId in next.pages ? [f.page.jd] : [])).sort((a, b) => b.length - a.length)[0];
     if (reread) next = { ...next, jdText: reread };
     for (const f of frames) {
-      if (f.items.length) next = withPage(next, f.page.pageId, f.page.metrics, Date.now());
+      if (f.items.length) next = withPage(next, f.page.pageId, f.page.metrics, Date.now(), f.page.marks);
       next = withNames(next, { ...f.page.job, ...(f.page.jd ? { jd: f.page.jd } : {}) }, f);
     }
     return { next, result: next };
@@ -757,7 +758,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
       const now = Date.now();
       let next = s;
       for (const r of reports) {
-        if (belongsTo(next, r.pageId, r.url) && r.metrics.fieldsTotal) next = withNames(withPage(next, r.pageId, r.metrics, now), { ...r.job, ...(r.jd ? { jd: r.jd } : {}) });
+        if (belongsTo(next, r.pageId, r.url) && r.metrics.fieldsTotal) next = withNames(withPage(next, r.pageId, r.metrics, now, r.marks), { ...r.job, ...(r.jd ? { jd: r.jd } : {}) });
       }
       const app = await logApplication(next, now);
       return { next, result: { ok: true, company: app.company, role: app.role } };

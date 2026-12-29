@@ -1,5 +1,5 @@
 // Numbers for the Insights page (section 13.5). Pure; unit-tested.
-import { autoFillRate, median } from './metrics';
+import { autoFillRate, measured, median } from './metrics';
 import type { Application, AppStatus, ResumeVersion } from './types';
 import { canonical, normTerm } from './validator';
 
@@ -69,7 +69,7 @@ export function headline(apps: Application[]) {
   return {
     applications: apps.length,
     responses: apps.filter(responded).length,
-    medianSec: median(apps.map((a) => a.fillDurationSec)),
-    autoFill: autoFillRate(apps),
+    medianSec: median(measured(apps).map((a) => a.fillDurationSec)),
+    autoFill: autoFillRate(measured(apps)),
   };
 }

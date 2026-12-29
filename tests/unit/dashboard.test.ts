@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { editAnswer, mergeAnswers, mergeWarnings, searchAnswers } from '@/lib/answerBank';
-import { DUPLICATE_WINDOW_MS, dueFollowUps, filterApps, findDuplicate, fromDateInput, toDateInput } from '@/lib/applications';
+import {
+  changeStatus, dayLabel, DUPLICATE_WINDOW_MS, dueFollowUps, filterApps, findDuplicate, fromDateInput, inDays, isWebLink, manualApplication, pendingFollowUps, STATUS_SLIP_MS, toDateInput,
+} from '@/lib/applications';
 import { matchFromBank, usableAnswer } from '@/lib/bank';
 import { EMBEDDING_MODEL } from '@/lib/constants';
 import { matchByRules } from '@/lib/matcher';
 import { parseProfileJson } from '@/lib/profile';
+import { applicationSchema } from '@/lib/schemas';
 import { makeRedactor } from '@/lib/redact';
 import type { Answer, Application, ScannedField } from '@/lib/types';
 
@@ -105,5 +108,70 @@ describe('tracker', () => {
     expect(dueFollowUps(apps, now).map((a) => a.id)).toEqual(['due']);
     expect(toDateInput(fromDateInput('2026-03-09'))).toBe('2026-03-09');
     expect(fromDateInput('')).toBeUndefined();
+  });
+
+  it('the longest waiting follow-up comes first, and later ones are known', () => {
+    const now = new Date(2026, 11, 20, 10).getTime();
+    const apps = [app('later', { followUpOn: inDays(2, now) }), app('today', { followUpOn: inDays(0, now) }), app('old', { followUpOn: inDays(-3, now) }), app('none')];
+    expect(dueFollowUps(apps, now).map((a) => a.id)).toEqual(['old', 'today']);
+    expect(pendingFollowUps(apps).map((a) => a.id)).toEqual(['old', 'today', 'later']);
+  });
+
+  it('quick follow-up dates cross months and years by calendar day', () => {
+    const late = new Date(2026, 11, 29, 23, 50).getTime();
+    expect(toDateInput(inDays(3, late))).toBe('2027-01-01');
+    expect(inDays(3, late)).toBe(fromDateInput('2027-01-01'));
+    expect([0, 1, -1].map((d) => dayLabel(inDays(d, late), late))).toEqual(['Today', 'Tomorrow', 'Yesterday']);
+    expect(dayLabel(inDays(3, late), late)).toContain('2027');
+    expect(dayLabel(inDays(-5, late), late)).not.toContain('2026');
+  });
+});
+
+describe('status history', () => {
+  const now = 1_000_000_000;
+  const at = (status: Application['status'], t: number) => ({ status, at: t });
+
+  it('adds each change with its time', () => {
+    const first = changeStatus(app('a', { statusHistory: [at('applied', 5)] }), 'interview', now);
+    expect(first).toEqual({ status: 'interview', statusHistory: [at('applied', 5), at('interview', now)] });
+    const second = changeStatus(app('a', first), 'offer', now + STATUS_SLIP_MS);
+    expect(second.statusHistory!.map((h) => h.status)).toEqual(['applied', 'interview', 'offer']);
+  });
+  it('older applications: "applied" has a known day, anything else does not', () => {
+    expect(changeStatus(app('a'), 'interview', now).statusHistory).toEqual([at('applied', 1000), at('interview', now)]);
+    expect(changeStatus(app('a', { status: 'interview' }), 'offer', now).statusHistory).toEqual([at('interview', 0), at('offer', now)]);
+  });
+  it('a slip that is put right within a minute leaves no trace', () => {
+    const slip = changeStatus(app('a'), 'rejected', now);
+    expect(changeStatus(app('a', slip), 'interview', now + 1000).statusHistory).toEqual([at('applied', 1000), at('interview', now + 1000)]);
+    expect(changeStatus(app('a', slip), 'applied', now + 1000)).toEqual({ status: 'applied', statusHistory: [at('applied', 1000)] });
+  });
+});
+
+describe('adding an application by hand', () => {
+  const now = new Date(2026, 11, 20, 15).getTime();
+  const entry = { role: ' APM ', company: 'Acme', source: 'LinkedIn', link: '', appliedOn: '2026-12-20' };
+
+  it('is marked as added by hand and passes the schema', () => {
+    const r = manualApplication(entry, 'x', now);
+    expect(r).toMatchObject({ ok: true, app: { role: 'APM', site: 'LinkedIn', url: '', appliedOn: now, manual: true, fieldsTotal: 0 } });
+    expect(r.ok && applicationSchema.safeParse(r.app).success).toBe(true);
+    const past = manualApplication({ ...entry, appliedOn: '2026-12-01', link: 'jobs.example.com/1' }, 'x', now);
+    expect(past).toMatchObject({ ok: true, app: { url: 'https://jobs.example.com/1', appliedOn: fromDateInput('2026-12-01') } });
+  });
+  it('says what is wrong', () => {
+    const error = (patch: Partial<typeof entry>) => {
+      const r = manualApplication({ ...entry, ...patch }, 'x', now);
+      return r.ok ? '' : r.error;
+    };
+    expect(error({ role: '', company: ' ' })).toMatch(/role or the company/);
+    expect(error({ appliedOn: '2026-12-21' })).toMatch(/future/);
+    expect(error({ appliedOn: '' })).toMatch(/Pick the day/);
+    expect(error({ link: 'javascript:alert(1)' })).toMatch(/link/);
+    expect(error({ role: '' })).toBe('');
+  });
+  it('only web links are links', () => {
+    expect(isWebLink('https://a.com')).toBe(true);
+    for (const u of ['', 'javascript:alert(1)', 'chrome://settings', 'nonsense']) expect(isWebLink(u)).toBe(false);
   });
 });

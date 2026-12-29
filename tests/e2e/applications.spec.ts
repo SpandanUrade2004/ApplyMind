@@ -11,7 +11,8 @@ test('a submit after Fill is logged once in the Tracker, with metrics', async ({
   const submit = () =>
     page.evaluate(() => document.querySelector('#q-city')!.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   const rows = extPage.locator('tbody tr');
-  const byYou = () => rows.first().locator('td').nth(6);
+  /** "Typed or changed by you", from the application's drawer. */
+  const byYou = () => extPage.getByRole('region', { name: 'Form' }).locator('dt', { hasText: 'Typed or changed by you' }).locator('+ dd');
   await extPage.evaluate(() => (location.hash = '#/tracker'));
   await expect(extPage.getByText('No applications yet')).toBeVisible();
 
@@ -22,13 +23,24 @@ test('a submit after Fill is logged once in the Tracker, with metrics', async ({
   await submit();
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText('internshala.com');
+  // The strip has one mark per field, and the drawer has the numbers.
+  const strip = rows.first().getByRole('img', { name: /^\d+ fields: \d+ filled/ });
+  await expect(strip).toBeVisible();
+  const marks = await strip.locator('svg').evaluateAll((all) => all.map((m) => m.getAttribute('data-status')));
+  expect(marks).toContain('filled');
+  await rows.first().getByRole('link').click();
   await expect(byYou()).toHaveText('0');
+  await expect(extPage.getByRole('region', { name: 'Status history' }).getByRole('listitem')).toHaveCount(1);
 
   // The user changes one auto-filled value and submits again: same application, new counts.
   await page.locator('#q-stipend').fill('25000');
   await submit();
   await expect(byYou()).toHaveText('1');
   await expect(rows).toHaveCount(1);
+  // The changed field is no longer one that ApplyMind filled.
+  const after = await rows.first().locator('td svg[data-status]').evaluateAll((all) => all.map((m) => m.getAttribute('data-status')));
+  expect(after).toHaveLength(marks.length);
+  expect(after.filter((m) => m === 'needs_you').length).toBe(marks.filter((m) => m === 'needs_you').length + 1);
 });
 
 test('a submit without Fill is not logged', async ({ context, extPage }) => {

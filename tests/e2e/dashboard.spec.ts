@@ -74,8 +74,10 @@ test('Tracker views and Answer bank editing', async ({ extPage }, info) => {
   await expect(extPage.getByRole('button', { name: 'Undo' })).toHaveCount(0);
 
   await extPage.evaluate(() => (location.hash = '#/tracker'));
-  const globex = extPage.locator('tbody tr', { has: extPage.locator('input[value="Globex"]') });
-  await globex.getByRole('button', { name: 'Delete' }).click();
+  const globex = extPage.locator('tbody tr', { hasText: 'Globex' });
+  await globex.getByRole('link', { name: 'Data Intern' }).click();
+  await extPage.getByRole('dialog', { name: 'Data Intern at Globex' }).getByRole('button', { name: 'Delete' }).click();
+  await expect(extPage.getByRole('dialog')).toHaveCount(0);
   await expect(extPage.locator('tbody tr')).toHaveCount(1);
   await expect(extPage.getByRole('status')).toContainText('Deleted Data Intern at Globex.');
   await extPage.screenshot({ path: info.outputPath('undo.png') });

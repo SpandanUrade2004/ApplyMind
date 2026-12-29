@@ -226,6 +226,9 @@ export interface Application {
   resumeVersionId?: string; track?: Track;
   fieldsTotal: number; fieldsAutoFilled: number; fieldsUserEdited: number; fillDurationSec: number;
   notes?: string; followUpOn?: number;
+  manual?: boolean;                  // added by hand: left out of the fill-time numbers (v2.0)
+  marks?: FillStatus[];              // the form strip, in page order (v2.0)
+  statusHistory?: Array<{ status: AppStatus; at: number }>; // from v2.0 on; at 0 = time not known
 }
 
 export interface ResumeVersion {
@@ -756,6 +759,11 @@ Record any decision not covered above (date — decision — reason).
 - 2026-12-29 — The Assist chip prefers a place where it hides no text (above, right, below, left). Tab goes from an empty new field to the chip once per offer, then on through the form; Escape dismisses it. It still ignores clicks made by page scripts.
 - 2026-12-29 — Popup: one main button that is always the next step (add profile, turn on for this site, Fill this form, Review N fields, or the "Ready to submit" text), with Fill again, Revert all, side panel and dashboard as plain rows below.
 - 2026-12-29 — Whether a fill is running is asked from background (`fillRunning`, in memory), never read from `stage:<tabId>` in session storage: a fill cut off by a reload can leave that behind, and the popup then stayed on "Filling…". The popup also opens when the profile cannot be read.
+- 2026-12-29 — An application stores the form strip as marks only, no labels or values, taken from the edit tracker at submit, so it agrees with the counts: solid = kept as filled, yellow = suggested and not changed, hollow = left to the user (typed, changed or blank), dash = had a value before. Older applications show "7 of 10 filled" instead.
+- 2026-12-29 — Status history starts with v2.0. For an older application the first change also adds its old status: "applied" with the day it was sent, anything else as "date not recorded". A status changed again within a minute is treated as a slip and not kept.
+- 2026-12-29 — Applications added by hand (`manual`) have a source (LinkedIn, Email, Referral…) as their `site` and no fill numbers. They count in Insights' totals and response rates, not in the fill time, the auto-fill rate or the 10-application goal. Filling the same link within 24 h turns the entry into a measured one. Only http(s) links are ever shown as links.
+- 2026-12-29 — `#/tracker/<id>` opens that application's drawer, so Home can link to it and Back closes it. Text in the drawer is saved while it is typed. The drawer closes before a delete, so Undo is within reach.
+- 2026-12-29 — Undo also covers Done and In 3 days on Home, because the row leaves the list. The board folds Rejected, Ghosted and Withdrawn; cards can still be dropped on them. Search on Home waits for quick search (Phase 6). "Your fill time" sits below the Tracker table until then.
 - 2026-12-13 — Draft facts describe the degree by date: a course whose end year has passed, or ends this year and it is July or later, is "Completed <degree> in <year>" (certificate pending does not matter); otherwise "<degree> student, graduating in <year>".
 - 2026-12-13 — A draft the AI wrote is used (yellow) whenever the question is open or the AI could not classify it; it is dropped only when the AI names a known type with no profile value (salary, how you heard…), because only the user knows those. `usedFacts` are compared ignoring case, spacing and trailing punctuation so formatting slips do not throw away the whole answer.
 - 2026-12-13 — Failed AI calls log the provider's raw error (name, HTTP status, message, body; never the key) next to the plain-words message, and a timeout is only reported when our own 30 s timer fired.
@@ -801,7 +809,7 @@ Claude Code: tick items as they are completed and note anything left over.
   - Model cases (2026-12-25, with draft_open_answers v1.5.0): openai/gpt-oss-120b on Groq 50/50 (100%). One model only, as for v1.0.
   - Phase 1 (foundation) — code done 2026-12-25 (typecheck clean, 565 unit tests, 19 e2e tests; the 2 opt-in embedding tests were not run). Done: colour tokens with dark mode and a switch in Settings, Anek Latin, rebuilt and new shared controls, form strip and status marks, plain names, new icon and wordmark; every page moved onto them.
   - Phase 2 (side panel) — code done 2026-12-25 (typecheck clean, 604 unit tests, 25 e2e tests including the real local embeddings). Done: Fill / Job / Resume tabs, one main button, review one by one with shortcuts and the form's own options, live strip while filling, new drafts, score breakdown, live PDF preview, clear states, stricter honesty check, fresh JD, fallback without the matching model.
-  - Built but not used on a screen yet: drawer (Phase 4).
   - Model cases (2026-12-25, draft_open_answers v1.6.0, rewrite_bullet v1.3.0): openai/gpt-oss-120b on Groq 48/50 (96%), no identity value in any prompt. Both misses were rewrites over the length limit, which the app refuses. rewrite_bullet v1.3.1 shortens the "assisted" rule (the honesty check enforces it) and puts the length limit last; Run with it: 49/50 (98%), rewrite_bullet 4/4, no identity value in any prompt; the one miss ("Can you start right away?") is answered by a rule in the app before the AI is asked.
   - Phase 3 (popup and job page) — code done 2026-12-29 (typecheck clean, 617 unit tests, 29 e2e tests including the real local embeddings; the similarity probe was not run). Done: popup with strip, one main button and what is missing; thin outlines with corner marks and the source on hover or focus, on light and dark pages; chip in the same style, in the Tab order; Revert all leaves the page's HTML exactly as it was.
-  - Waiting on the user: a try on real forms (Phases 2 and 3).
+  - Phase 4 (Home and Tracker) — code done 2026-12-29 (typecheck clean, 631 unit tests, 33 e2e tests including the real local embeddings; the similarity probe was not run). No prompt changed. Done: Home as the first page (follow-ups, profile gaps, recent applications, first-run checklist), Tracker with five columns, drawer with status history, board with folded closed statuses, adding by hand, quick follow-up choices, form strip per application.
+  - Waiting on the user: a try on real forms (Phases 2 to 4).

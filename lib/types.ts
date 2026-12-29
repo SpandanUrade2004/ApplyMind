@@ -1,6 +1,7 @@
 // Shared TypeScript types (CLAUDE.md section 6). Zod mirrors live in lib/schemas.ts.
 import type { FieldType } from './fieldTypes';
 import type { ProviderId } from './constants';
+import type { FillStatus } from './matcher';
 
 export type { FieldType };
 
@@ -141,6 +142,12 @@ export interface Application {
   fillDurationSec: number;
   notes?: string;
   followUpOn?: number;
+  /** Added in the Tracker, not measured by a fill: left out of the fill-time numbers. */
+  manual?: boolean;
+  /** The form strip, in page order. Absent on applications from before v2.0. */
+  marks?: FillStatus[];
+  /** Every status with its time, oldest first, from v2.0 on. `at: 0` = set before that, time not known. */
+  statusHistory?: Array<{ status: AppStatus; at: number }>;
 }
 
 export interface ResumeVersion {

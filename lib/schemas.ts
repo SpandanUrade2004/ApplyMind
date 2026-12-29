@@ -163,6 +163,9 @@ export const applicationSchema = z.object({
   fillDurationSec: z.number().nonnegative(),
   notes: z.string().optional(),
   followUpOn: z.number().optional(),
+  manual: z.boolean().optional(),
+  marks: z.array(z.enum(['filled', 'suggested', 'needs_you', 'skipped'])).optional(),
+  statusHistory: z.array(z.object({ status: appStatusSchema, at: z.number() })).optional(),
 }) satisfies z.ZodType<Application>;
 
 export const resumeVersionSchema = z.object({

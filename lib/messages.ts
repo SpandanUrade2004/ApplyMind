@@ -40,6 +40,8 @@ export type FrameFillResult = ({ ok: true; url: string; items: FillReportItem[];
 export interface PageReport {
   pageId: string;
   metrics: PageMetrics;
+  /** The form strip of this page load, in page order. */
+  marks: FillStatus[];
   /** Company / role read from the page itself. */
   job: { company?: string; role?: string };
   /** JD text on this page, if it has one. */

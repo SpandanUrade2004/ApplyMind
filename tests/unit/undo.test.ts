@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/lib/db';
 import type { Application } from '@/lib/types';
-import { deleteApplication, UNDO_MS, undoStore } from '@/lib/undo';
+import { changeFollowUp, deleteApplication, UNDO_MS, undoStore } from '@/lib/undo';
 
 const app = (id: string): Application => ({
   id, company: 'Acme', role: `Role ${id}`, site: 'x', url: 'https://x', appliedOn: 1, status: 'interview', notes: 'Call Asha',
@@ -31,9 +31,26 @@ describe('undo', () => {
     expect(undoStore.get()).toBeNull();
   });
 
+  it('a follow-up ticked off or moved on Home comes back, together with a delete', async () => {
+    await db.applications.update('a', { followUpOn: 500 });
+    await changeFollowUp('a', undefined);
+    expect(await db.applications.get('a')).not.toHaveProperty('followUpOn');
+    expect(undoStore.get()?.text).toBe('Followed up on Role a at Acme.');
+    await deleteApplication('b');
+    expect(undoStore.get()?.text).toBe('2 changes.');
+    await undoStore.undo();
+    expect((await db.applications.get('a'))?.followUpOn).toBe(500);
+    expect(await db.applications.count()).toBe(2);
+    await changeFollowUp('a', 900);
+    expect((await db.applications.get('a'))?.followUpOn).toBe(900);
+    await undoStore.undo();
+    expect((await db.applications.get('a'))?.followUpOn).toBe(500);
+  });
+
   it('two deletes in a row are both undone', async () => {
     await deleteApplication('a');
     await deleteApplication('b');
+    expect(undoStore.get()?.text).toBe('Deleted 2 items.');
     await undoStore.undo();
     expect(await db.applications.count()).toBe(2);
   });

@@ -26,6 +26,10 @@ describe('insights', () => {
   it('a skill counts once per job, whatever its wording', () => {
     expect(missingSkills([version('1', 'Acme', ['ML', 'Docker']), version('2', 'Acme', ['ML']), version('3', 'Beta', ['Machine Learning'], 2)])).toEqual([{ name: 'ML', jobs: 2 }, { name: 'Docker', jobs: 1 }]);
   });
+  it('applications added by hand count, but not in the fill time', () => {
+    const h = headline([app({}), app({ manual: true, status: 'interview', fieldsTotal: 0, fieldsAutoFilled: 0, fieldsUserEdited: 0, fillDurationSec: 0 })]);
+    expect(h).toEqual({ applications: 2, responses: 1, medianSec: 100, autoFill: 0.5 });
+  });
   it('headline copes with no applications', () => {
     expect(headline([])).toEqual({ applications: 0, responses: 0, medianSec: undefined, autoFill: undefined });
   });

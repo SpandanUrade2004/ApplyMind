@@ -2,6 +2,7 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { Tooltip } from '@/components/ui/popover';
 import { FILL_STATUS_ONE } from '@/lib/labels';
+import type { FillStatus } from '@/lib/matcher';
 import { cn } from '@/lib/utils';
 import { StatusMark, type MarkStatus } from './StatusMark';
 
@@ -9,6 +10,25 @@ export interface StripField {
   id: string;
   label: string;
   status: MarkStatus;
+}
+
+/** A form that was sent: what ApplyMind did, instead of what is still to do. */
+function describeSent(marks: FillStatus[]): string {
+  const n = (s: FillStatus) => marks.filter((m) => m === s).length;
+  const parts = [`${n('filled')} filled`, `${n('suggested')} suggested`, `${n('needs_you')} left to you`];
+  if (n('skipped')) parts.push(`${n('skipped')} already had a value`);
+  return `${marks.length} fields: ${parts.join(', ')}`;
+}
+
+/** The strip of an application in the Tracker. Smaller, because a row has to stay short. */
+export function SentStrip({ marks, className }: { marks: FillStatus[]; className?: string }) {
+  return (
+    <div role="img" aria-label={describeSent(marks)} className={cn('flex flex-wrap gap-0.5', className)}>
+      {marks.map((m, i) => (
+        <StatusMark key={i} status={m} className="size-2.5" />
+      ))}
+    </div>
+  );
 }
 
 function describe(fields: StripField[]): string {

@@ -1,4 +1,4 @@
-// "Deleted … Undo" at the bottom of the dashboard, for a few seconds after a delete, on every page.
+// "Deleted … Undo" at the bottom of the dashboard, for a few seconds after a delete or a ticked-off follow-up, on every page.
 import { useSyncExternalStore } from 'react';
 import { Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,7 @@ export function UndoBar() {
     <Toast onMouseEnter={undoStore.hold} onMouseLeave={undoStore.release} onFocus={undoStore.hold} onBlur={undoStore.release}>
       {state ? (
         <>
-          <span className="min-w-0 truncate">Deleted {state.labels.length === 1 ? state.labels[0] : `${state.labels.length} items`}.</span>
+          <span className="min-w-0 truncate">{state.text}</span>
           <Button size="sm" variant="outline" onClick={() => void undoStore.undo()}>
             <Undo2 /> Undo
           </Button>

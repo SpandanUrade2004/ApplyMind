@@ -1,22 +1,28 @@
-// Undo for deletes in the dashboard: the row is deleted at once and kept in memory for a few seconds.
+// Undo in the dashboard, for deletes and for follow-ups ticked off on Home: done at once, and kept in memory for a few seconds.
 import type { Table } from 'dexie';
 import { db } from './db';
+import type { Application } from './types';
 
 export const UNDO_MS = 8_000;
 
 export interface UndoState {
-  /** What was deleted, newest last. */
+  /** What was changed, newest last. */
   labels: string[];
+  /** The sentence to show. */
+  text: string;
 }
 
-let pending: Array<{ label: string; restore: () => Promise<unknown> }> = [];
+let pending: Array<{ verb: string; label: string; restore: () => Promise<unknown> }> = [];
 let state: UndoState | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<() => void>();
 
 function set(next: typeof pending): void {
   pending = next;
-  state = next.length ? { labels: next.map((p) => p.label) } : null;
+  const verbs = new Set(next.map((p) => p.verb));
+  const [verb = ''] = verbs;
+  const text = next.length === 1 ? `${verb} ${next[0]!.label}.` : verbs.size === 1 ? `${verb} ${next.length} items.` : `${next.length} changes.`;
+  state = next.length ? { labels: next.map((p) => p.label), text } : null;
   for (const l of listeners) l();
 }
 
@@ -33,13 +39,26 @@ async function deleteRow<T>(table: Table<T, string>, id: string, label: (row: T)
     return found;
   });
   if (!row) return;
-  // Deleting several in a row: one Undo brings all of them back.
-  set([...pending, { label: label(row), restore: () => table.put(row) }]);
+  offer('Deleted', label(row), () => table.put(row));
+}
+
+/** Several in a row: one Undo brings all of them back. */
+function offer(verb: string, label: string, restore: () => Promise<unknown>): void {
+  set([...pending, { verb, label, restore }]);
   arm();
 }
 
+const nameOf = (a: Pick<Application, 'role' | 'company' | 'site'>) => [a.role, a.company].filter(Boolean).join(' at ') || `the application on ${a.site}`;
 export const deleteApplication = (id: string) =>
-  deleteRow(db.applications, id, (a) => [a.role, a.company].filter(Boolean).join(' at ') || `the application on ${a.site}`);
+  deleteRow(db.applications, id, nameOf);
+
+/** Home: ticks a follow-up off (no date) or moves it. The row leaves the list, so it can be undone. */
+export async function changeFollowUp(id: string, followUpOn: number | undefined): Promise<void> {
+  const app = await db.applications.get(id);
+  if (!app) return;
+  await db.applications.update(id, { followUpOn });
+  offer(followUpOn === undefined ? 'Followed up on' : 'Moved the follow-up for', nameOf(app), () => db.applications.update(id, { followUpOn: app.followUpOn }));
+}
 export const deleteAnswer = (id: string) => deleteRow(db.answers, id, (a) => `the answer to “${a.question}”`);
 
 export const undoStore = {

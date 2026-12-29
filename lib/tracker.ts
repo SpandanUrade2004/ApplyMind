@@ -2,7 +2,7 @@
 // user starts typing, so answers survive SPAs that unmount the form on submit. Runs in the content script.
 import type { CapturedField } from './answers';
 import type { FieldType } from './fieldTypes';
-import type { FillDecision, FillSource } from './matcher';
+import type { FillDecision, FillSource, FillStatus } from './matcher';
 import type { PageMetrics } from './metrics';
 import { currentValueOf, type FieldHandle } from './scanner';
 import type { ScannedField } from './types';
@@ -12,6 +12,8 @@ interface Entry {
   handle: FieldHandle;
   fieldType?: FieldType;
   autoValue?: string;
+  /** `autoValue` was only suggested, and the user has not accepted it. */
+  suggested?: boolean;
   source: FillSource;
   value: string;
   edited: boolean;
@@ -23,6 +25,15 @@ interface Entry {
 }
 
 const isLive = (e: Entry) => !e.frozen && e.handle.el.isConnected;
+/** Unmounted fields keep their last known value. */
+const valueOf = (e: Entry) => (isLive(e) ? currentValueOf(e.handle) : e.value);
+
+/** What became of a field: kept as filled, kept as suggested, left to the user (typed, changed or blank), or had a value before. */
+function markOf(e: Entry): FillStatus {
+  if (e.prefilled && !e.edited) return 'skipped';
+  if (e.autoValue === undefined || valueOf(e) !== e.autoValue) return 'needs_you';
+  return e.suggested ? 'suggested' : 'filled';
+}
 
 export class EditTracker {
   private entries = new Map<string, Entry>();
@@ -51,6 +62,7 @@ export class EditTracker {
         handle: h,
         fieldType: d?.fieldType ?? prev?.fieldType,
         autoValue: filled ? value : prev?.autoValue,
+        suggested: filled ? d!.status === 'suggested' : prev?.suggested,
         source: filled ? d!.source : (prev?.source ?? 'none'),
         value,
         edited: prev?.edited ?? false,
@@ -88,6 +100,7 @@ export class EditTracker {
     if (!e) return;
     e.value = currentValueOf(e.handle);
     e.edited = e.value !== e.autoValue;
+    e.suggested = false;
   }
 
   /** ApplyMind replaced its own draft (Try again, Shorter, Longer): the new text is what the user's edits are compared with. */
@@ -96,6 +109,7 @@ export class EditTracker {
     if (!e) return;
     e.value = e.autoValue = currentValueOf(e.handle);
     e.source = 'ai';
+    e.suggested = true;
     e.edited = false;
   }
 
@@ -115,17 +129,22 @@ export class EditTracker {
     return [...this.entries.values()].some((e) => form.contains(e.handle.el));
   }
 
-  /** Fill metrics for this page load (section 12). Unmounted fields keep their last known value. */
+  /** Fill metrics for this page load (section 12). */
   metrics(): PageMetrics {
     const m: PageMetrics = { fieldsTotal: 0, fieldsAutoFilled: 0, fieldsUserEdited: 0 };
     for (const e of this.entries.values()) {
-      const value = isLive(e) ? currentValueOf(e.handle) : e.value;
-      if (e.prefilled && !e.edited) continue;
+      const mark = markOf(e);
+      if (mark === 'skipped') continue;
       m.fieldsTotal++;
-      if (e.autoValue !== undefined && value === e.autoValue) m.fieldsAutoFilled++;
-      else if (e.autoValue !== undefined || value.trim() !== '') m.fieldsUserEdited++;
+      if (mark !== 'needs_you') m.fieldsAutoFilled++;
+      else if (e.autoValue !== undefined || valueOf(e).trim() !== '') m.fieldsUserEdited++;
     }
     return m;
+  }
+
+  /** The form strip as it is now, in page order, for the Tracker. */
+  marks(): FillStatus[] {
+    return [...this.entries.values()].map(markOf);
   }
 
   /** Latest values (re-read from the DOM where still mounted) that changed since the last flush. */

@@ -1,5 +1,6 @@
 // Fill metrics (section 12) and turning a submitted form into an Application record. Pure; unit-tested.
 import { siteKey } from './sites';
+import type { FillStatus } from './matcher';
 import type { Application } from './types';
 
 /** Counts for one loaded page (one frame, one page load) of a form. */
@@ -23,6 +24,8 @@ export interface ApplySession {
   jdText?: string;
   /** Latest counts per page load, so multi-page forms and iframes add up. */
   pages: Record<string, PageMetrics>;
+  /** The form strip of each page load. */
+  marks?: Record<string, FillStatus[]>;
 }
 
 /** A Fill on the same form after this long without activity starts a new measurement. */
@@ -57,8 +60,13 @@ export function belongsTo(session: ApplySession, pageId: string, url: string): b
   return pageId in session.pages || session.formKey === formKey(url);
 }
 
-export function withPage(session: ApplySession, pageId: string, m: PageMetrics, now: number): ApplySession {
-  return { ...session, lastActivity: now, pages: { ...session.pages, [pageId]: m } };
+export function withPage(session: ApplySession, pageId: string, m: PageMetrics, now: number, marks?: FillStatus[]): ApplySession {
+  return {
+    ...session,
+    lastActivity: now,
+    pages: { ...session.pages, [pageId]: m },
+    ...(marks ? { marks: { ...session.marks, [pageId]: marks } } : {}),
+  };
 }
 
 export function totals(session: ApplySession): PageMetrics {
@@ -80,12 +88,17 @@ const differs = (a: string, b: string) => a !== '' && b !== '' && a.toLowerCase(
 export function buildApplication(session: ApplySession, existing: Application[], now: number, id: string): Application {
   const company = session.company?.trim() ?? '';
   const role = session.role?.trim() ?? '';
-  const metrics = { ...totals(session), fillDurationSec: Math.max(0, Math.round((now - session.startedAt) / 1000)) };
+  const marks = Object.values(session.marks ?? {}).flat();
+  const metrics = { ...totals(session), fillDurationSec: Math.max(0, Math.round((now - session.startedAt) / 1000)), ...(marks.length ? { marks } : {}) };
   const prev = existing
     .filter((a) => formKey(a.url) === session.formKey && now - a.appliedOn < SAME_APPLICATION_MS && !differs(a.company, company) && !differs(a.role, role))
     .sort((a, b) => b.appliedOn - a.appliedOn)[0];
-  if (prev) return { ...prev, ...metrics, company: prev.company || company, role: prev.role || role };
-  return { id, company, role, site: siteKey(session.url), url: session.url, appliedOn: now, status: 'applied', ...metrics };
+  if (prev) {
+    // Added by hand first, then filled: now it is measured.
+    const { manual: _measured, ...rest } = prev;
+    return { ...rest, ...metrics, company: prev.company || company, role: prev.role || role };
+  }
+  return { id, company, role, site: siteKey(session.url), url: session.url, appliedOn: now, status: 'applied', statusHistory: [{ status: 'applied', at: now }], ...metrics };
 }
 
 export function median(values: number[]): number | undefined {
@@ -101,6 +114,9 @@ export function autoFillRate(apps: Array<Pick<Application, 'fieldsTotal' | 'fiel
   return total ? apps.reduce((n, a) => n + a.fieldsAutoFilled, 0) / total : undefined;
 }
 
+/** Applications that went through a fill. The ones added by hand have no fill time to average. */
+export const measured = <T extends Pick<Application, 'manual'>>(apps: T[]): T[] => apps.filter((a) => !a.manual);
+
 export interface MvpGate {
   applications: number;
   medianSec?: number;
@@ -109,7 +125,8 @@ export interface MvpGate {
   passed: boolean;
 }
 
-export function mvpGate(apps: Application[]): MvpGate {
+export function mvpGate(all: Application[]): MvpGate {
+  const apps = measured(all);
   const medianSec = median(apps.map((a) => a.fillDurationSec));
   const rate = autoFillRate(apps);
   return {

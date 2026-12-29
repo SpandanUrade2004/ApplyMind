@@ -84,6 +84,34 @@ describe('summary numbers', () => {
   });
 });
 
+describe('the form strip and applications added by hand', () => {
+  const s = { ...withPage(startSession(undefined, FORM, 0), 'p1', m(2, 1, 1), 0, ['filled', 'needs_you']), company: 'Acme', role: 'APM' };
+
+  it('marks of all pages are stored in order, and a page sent again replaces its own', () => {
+    const next = withPage(withPage(s, 'p2', m(1, 1, 0), 1, ['suggested']), 'p1', m(2, 2, 0), 2, ['filled', 'filled']);
+    const app = buildApplication(next, [], 1000, 'a');
+    expect(app.marks).toEqual(['filled', 'filled', 'suggested']);
+    expect(app.statusHistory).toEqual([{ status: 'applied', at: 1000 }]);
+    expect(applicationSchema.parse(JSON.parse(JSON.stringify(app)))).toEqual(app); // survives a backup
+  });
+  it('rows from v1.1 still load, and get no empty strip', () => {
+    const { statusHistory: _h, ...old } = buildApplication(withPage(startSession(undefined, FORM, 0), 'p1', m(1, 1, 0), 0), [], 0, 'a');
+    expect(old).not.toHaveProperty('marks');
+    expect(applicationSchema.safeParse(old).success).toBe(true);
+  });
+  it('filling the form of an application added by hand turns it into a measured one', () => {
+    const { marks: _m, ...base } = buildApplication(s, [], 0, 'hand');
+    const byHand: Application = { ...base, manual: true, site: 'LinkedIn', notes: 'via Asha', fieldsTotal: 0, fillDurationSec: 0 };
+    const app = buildApplication(s, [byHand], 60_000, 'new');
+    expect(app).toMatchObject({ id: 'hand', site: 'LinkedIn', notes: 'via Asha', fieldsTotal: 2, fillDurationSec: 60, marks: ['filled', 'needs_you'] });
+    expect(app).not.toHaveProperty('manual');
+  });
+  it('applications added by hand do not count towards the fill time', () => {
+    const one = { ...buildApplication(s, [], 0, 'a'), fillDurationSec: 300 };
+    expect(mvpGate([one, { ...one, id: 'b', manual: true, fillDurationSec: 0, fieldsTotal: 0, fieldsAutoFilled: 0 }])).toMatchObject({ applications: 1, medianSec: 300, autoFillRate: 0.5 });
+  });
+});
+
 describe('isApplyButton', () => {
   it.each(['Submit', 'Submit application', 'Apply', 'Send', 'Finish'])('%s', (t) => expect(isApplyButton(t)).toBe(true));
   it.each(['Send OTP', 'Apply filters', 'Apply coupon', 'Submit another response', 'Next', 'Add education'])('not %s', (t) =>
@@ -113,9 +141,17 @@ describe('tracker metrics', () => {
       ...(filled.has(f.label) ? { value: 'x' } : {}),
     })));
     expect(t.metrics()).toEqual(m(4, 2, 0));
+    expect(t.marks()).toEqual(['filled', 'filled', 'needs_you', 'needs_you', 'skipped']);
     type('b', 'mine');
     type('c', 'typed');
     expect(t.metrics()).toEqual(m(4, 1, 2));
+    expect(t.marks()).toEqual(['filled', 'needs_you', 'needs_you', 'needs_you', 'skipped']);
+    // A suggestion stays one until it is accepted; both count as filled.
+    t.register([fields[0]!], handles, [{ fieldId: fields[0]!.fieldId, label: 'A', source: 'ai', status: 'suggested', value: 'x' }]);
+    expect(t.marks()[0]).toBe('suggested');
+    expect(t.metrics()).toEqual(m(4, 1, 2));
+    t.markUserChoice(fields[0]!.fieldId);
+    expect(t.marks()[0]).toBe('filled');
     expect(t.ownsForm(document.getElementById('f'))).toBe(true);
     expect(t.ownsForm(document.getElementById('search'))).toBe(false);
 
