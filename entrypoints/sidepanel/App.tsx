@@ -144,7 +144,7 @@ export default function App() {
     if (!tab) return;
     const res = await sendMessage('logApplicationTab', { tabId: tab.id });
     if (!res.ok) fail(res.error);
-    else tell(`Logged in the Tracker: ${[res.role, res.company].filter(Boolean).join(' at ') || 'company and role not found, add them there'}.`);
+    else tell(`Logged in the Tracker: ${[res.role, res.company].filter(Boolean).join(' at ') || 'company and role not found, add them there'}.${res.unpinned ? ' The pinned job description was removed.' : ''}`);
   }
 
   async function pinJd() {

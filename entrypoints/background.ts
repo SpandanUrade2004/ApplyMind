@@ -761,7 +761,10 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
         if (belongsTo(next, r.pageId, r.url) && r.metrics.fieldsTotal) next = withNames(withPage(next, r.pageId, r.metrics, now, r.marks), { ...r.job, ...(r.jd ? { jd: r.jd } : {}) });
       }
       const app = await logApplication(next, now);
-      return { next, result: { ok: true, company: app.company, role: app.role } };
+      // Done with this job: the application has its JD, score and resume now, so the pin makes room for the next one.
+      const unpinned = (await db.pinnedJd.get('current')) !== undefined;
+      if (unpinned) await db.pinnedJd.delete('current');
+      return { next, result: { ok: true, company: app.company, role: app.role, unpinned } };
     });
   },
 

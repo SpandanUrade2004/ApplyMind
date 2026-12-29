@@ -56,3 +56,51 @@ test('a submit without Fill is not logged', async ({ context, extPage }) => {
   await extPage.evaluate(() => (location.hash = '#/tracker'));
   await expect(extPage.getByText('No applications yet')).toBeVisible();
 });
+
+test('Mark as applied removes the pinned JD, once the application has it', async ({ context, extPage, extensionId }) => {
+  await importExampleProfile(extPage);
+  const url = SITE_URLS.internshala!;
+  await openFixture(context, 'internshala', url, path.resolve('tests/fixtures/internshala/synthetic-application.html'));
+  const tab = await extPage.evaluate(async (u) => {
+    const c = (globalThis as unknown as { chrome: { tabs: { query: (q: object) => Promise<Array<{ id: number; url: string }>> } } }).chrome;
+    const [t] = await c.tabs.query({ url: u });
+    return { id: t!.id, url: t!.url };
+  }, url);
+  const panel = await context.newPage();
+  await panel.addInitScript((t) => {
+    (globalThis as unknown as { chrome: { tabs: { query: unknown } } }).chrome.tabs.query = () => Promise.resolve([t]);
+  }, tab);
+  await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+  const markApplied = async () => {
+    await panel.getByRole('button', { name: 'More actions' }).click();
+    await panel.getByRole('menuitem', { name: /^Mark as applied/ }).click();
+  };
+  const unpin = panel.getByRole('button', { name: 'Unpin JD' });
+  await panel.getByRole('tab', { name: 'Job' }).click();
+  await panel.getByRole('button', { name: 'Paste JD' }).click();
+  await panel.getByLabel('Job description text').fill('Product intern at Acme. Requirements: SQL, Python and clear writing. You will work with our Pune team on user research.');
+  await panel.getByRole('button', { name: 'Pin this text' }).click();
+  await expect(unpin).toBeVisible();
+
+  // Nothing filled, so nothing is logged: the pin stays.
+  await markApplied();
+  await expect(panel.getByText('Click Fill on the application form first')).toBeVisible();
+  await expect(unpin).toBeVisible();
+
+  expect(await sendToBackground(extPage, 'fillTab', url)).toMatchObject({ ok: true });
+  await markApplied();
+  await expect(panel.getByText('The pinned job description was removed.')).toBeVisible();
+  await expect(unpin).toHaveCount(0);
+
+  const jd = await extPage.evaluate(
+    () =>
+      new Promise<unknown>((resolve) => {
+        const open = indexedDB.open('applymind');
+        open.onsuccess = () => {
+          const all = open.result.transaction('applications').objectStore('applications').getAll();
+          all.onsuccess = () => resolve(all.result.map((a: { jdText?: string }) => a.jdText));
+        };
+      }),
+  );
+  expect(jd).toEqual([expect.stringContaining('Product intern at Acme')]);
+});

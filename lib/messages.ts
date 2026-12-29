@@ -132,7 +132,7 @@ export interface MessageMap {
     res: { ok: true; identity: import('./resume').FoundIdentity; parsed: import('./prompts/parse_resume').ParseResumeOutput; dropped: number } | Fail;
   };
   /** Side panel's "Mark as applied", for sites whose submit button is not recognised. */
-  logApplicationTab: { req: { tabId?: number }; res: { ok: true; company: string; role: string } | Fail };
+  logApplicationTab: { req: { tabId?: number }; /** `unpinned`: a pinned JD was removed. */ res: { ok: true; company: string; role: string; unpinned: boolean } | Fail };
   editField: { req: { tabId: number; fieldId: string; action: Exclude<EditAction, 'redraft'>; value?: string }; res: EditResult };
   /** Side panel: Try again, Shorter or Longer on a written answer. The text on the page is the starting point. */
   redraftField: { req: { tabId: number; fieldId: string; change: DraftChange }; res: EditResult };
