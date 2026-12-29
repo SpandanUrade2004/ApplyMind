@@ -98,9 +98,13 @@ export interface MessageMap {
   revertTab: { req: { tabId?: number }; /** `stuck`: questions whose site did not let the value be removed. */ res: { ok: true; reverted: number; stuck: string[] } | Fail };
   /** Step 1: rules only (fast, local). */
   matchFields: { req: { fields: ScannedField[]; url: string; jd?: string }; res: { ok: true; decisions: FillDecision[] } | Fail };
-  /** Steps 2–4: answer bank (local embeddings + guard), then one batched AI call for what is still open. */
+  /** Steps 2–3: answer bank (local embeddings + guard). Its answers go on the page before the AI is asked; `bankJob` hands the rest to matchRest. */
+  matchBank: { req: { fields: ScannedField[]; decisions: FillDecision[]; url: string }; res: { ok: true; decisions: FillDecision[]; bankJob: string; aiNote?: string } | Fail };
+  /** Popup and side panel, when they open: loads the matching model, so the fill does not wait for it. */
+  warmUp: { req: Record<string, never>; res: { ok: true } };
+  /** Step 4: one batched AI call for what is still open (after the answer bank, if matchBank has not run). */
   matchRest: {
-    req: { fields: ScannedField[]; decisions: FillDecision[]; url: string; jd?: string };
+    req: { fields: ScannedField[]; decisions: FillDecision[]; url: string; jd?: string; bankJob?: string };
     /** `draftsJob` is set when a drafts request is still running: collect it with `collectDrafts`. */
     res: ({ ok: true; decisions: FillDecision[]; draftsJob?: string } & PageContext) | Fail;
   };

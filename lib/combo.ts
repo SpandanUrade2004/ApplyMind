@@ -57,11 +57,27 @@ function openOptions(input: HTMLElement, selector?: string): HTMLElement[] {
 }
 
 async function waitForOptions(input: HTMLElement, ms: number, selector?: string): Promise<HTMLElement[]> {
-  for (let t = 0; ; t += 25) {
+  const start = performance.now();
+  for (;;) {
     const found = openOptions(input, selector);
-    if (found.length || t >= ms) return found;
-    await wait(25);
+    const spent = performance.now() - start;
+    if (found.length || spent >= ms || (spent > NOTHING_FOUND_MS && saysNothingFound(input))) return found;
+    await wait(POLL_MS);
   }
+}
+
+const POLL_MS = 10;
+/** A list may say "No options" for a moment before the site's answer arrives. */
+const NOTHING_FOUND_MS = 800;
+function saysNothingFound(input: HTMLElement): boolean {
+  const id = input.getAttribute('aria-controls') ?? input.getAttribute('aria-owns');
+  const list = id ? input.ownerDocument.getElementById(id) : null;
+  return !!list && /^no (options|results?|match(es)?|locations?|items?)\b/i.test(text(list));
+}
+
+/** Waits until the widget shows a change, instead of a fixed time. */
+async function changed(input: HTMLInputElement, before: string, ms: number): Promise<void> {
+  for (const start = performance.now(); comboValue(input) === before && performance.now() - start < ms; ) await wait(POLL_MS);
 }
 
 async function open(input: HTMLInputElement): Promise<HTMLElement[]> {
@@ -92,8 +108,10 @@ function showsPick(shown: string, value: string, before: string): boolean {
 export async function pickCombo(input: HTMLInputElement, value: string): Promise<boolean> {
   const before = comboValue(input);
   const option = (await open(input)).find((o) => text(o) === value);
-  if (option) mouse(option);
-  await wait(50);
+  if (option) {
+    mouse(option);
+    await changed(input, before, 150);
+  }
   await close(input);
   return showsPick(comboValue(input), value, before);
 }
@@ -118,15 +136,16 @@ export function bestSuggestion(options: string[], value: string): string | undef
  * Types into a typeahead and picks the matching suggestion. Without one the box is emptied again: the site would
  * throw away (or refuse) text that was not picked from its list. Returns the text of the pick.
  */
-export async function pickTypeahead(input: HTMLInputElement, value: string, selector?: string, timeoutMs = 4000): Promise<string | undefined> {
+export async function pickTypeahead(input: HTMLInputElement, value: string, selector?: string, timeoutMs = 2500): Promise<string | undefined> {
   focus(input);
   type(input, value);
   const options = await waitForOptions(input, timeoutMs, selector);
   const want = bestSuggestion(options.map(text), value);
   const option = want === undefined ? undefined : options.find((o) => text(o) === want);
   if (option) {
+    const typed = comboValue(input);
     mouse(option);
-    await wait(50);
+    await changed(input, typed, 150);
   }
   const shown = comboValue(input);
   if (option && shown) {

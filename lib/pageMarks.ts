@@ -126,14 +126,14 @@ export class MarkLayer {
     const root = this.open();
     const el = document.createElement('div');
     el.dataset.status = status;
-    Object.assign(el.style, { position: 'absolute', width: `${SIZE}px`, height: `${SIZE}px`, pointerEvents: 'none', lineHeight: '0', zIndex: layerOf(field) });
+    Object.assign(el.style, { position: 'absolute', width: `${SIZE}px`, height: `${SIZE}px`, pointerEvents: 'none', lineHeight: '0', display: 'none', zIndex: layerOf(field) });
     el.append(shape(status, theme));
     root.append(el);
     const one = FILL_STATUS_ONE[status];
     const m: Mark = { el, field, theme, status, above, text: `${one.charAt(0).toUpperCase()}${one.slice(1)}${note ? `: ${note}` : ''}`, clips: clipsOf(field) };
     this.marks.set(id, m);
     this.sizes?.observe(field);
-    this.position(m);
+    this.schedule();
   }
 
   delete(id: string, more = false): void {
@@ -202,7 +202,9 @@ export class MarkLayer {
       this.frame = 0;
       if (!this.host) return;
       this.open(); // some sites redraw the whole page
-      for (const m of this.marks.values()) this.position(m);
+      // First measure all, then move all: mixing the two would make the browser lay out the page once per mark.
+      const moves = [...this.marks.values()].map((m) => this.place(m, this.host!.getBoundingClientRect()));
+      for (const move of moves) move();
       if (this.tipFor) this.placeTip(this.tipFor);
     });
   };
@@ -212,7 +214,7 @@ export class MarkLayer {
     if (e.target !== document) this.schedule();
   };
 
-  private position(m: Mark): void {
+  private place(m: Mark, o: DOMRect): () => void {
     const r = m.field.getBoundingClientRect();
     // On the corner of the line; a lone checkbox is so small that the mark goes beside the corner instead.
     const out = r.width < 32 ? SIZE / 2 + 3 : 0;
@@ -223,8 +225,10 @@ export class MarkLayer {
       return r.top < b.top - 2 || r.top > b.bottom || r.right > b.right + 2 || r.right < b.left;
     });
     const shown = m.field.isConnected && (r.width > 0 || r.height > 0) && !cut && getComputedStyle(m.field).visibility !== 'hidden';
-    m.el.style.display = shown ? 'block' : 'none';
-    this.moveTo(m.el, x - SIZE / 2, y - SIZE / 2);
+    return () => {
+      const style = { display: shown ? 'block' : 'none', left: `${x - SIZE / 2 - o.left}px`, top: `${y - SIZE / 2 - o.top}px` };
+      for (const k of ['display', 'left', 'top'] as const) if (m.el.style[k] !== style[k]) m.el.style[k] = style[k];
+    };
   }
 
   /** Window coordinates → the layer's own, whatever the page does to its root element. */

@@ -145,33 +145,66 @@ async function fill(only?: ReadonlySet<string>): Promise<FrameFillResult> {
   if (only) for (const [id, h] of all.handles) handles.set(id, h);
   else handles = all.handles;
   const { fields } = scanned;
-  tracker.suppress = true;
-  try {
-    await loadComboOptions(scanned);
-  } finally {
-    tracker.suppress = false;
-  }
   if (!fields.length) return { ok: true, url, items: [], page: pageReport() };
   marks = fields.map((f) => ({ id: f.fieldId, label: f.label, status: 'waiting' }));
   progress(undefined, 'waiting', true);
   const frame = window === window.top ? 'top' : location.host;
   const byId = new Map(fields.map((f) => [f.fieldId, f]));
-
-  // Step 1: fill what rules know right away, so the page is useful while the AI step runs.
+  const order = new Map(fields.map((f, i) => [f.fieldId, i]));
+  const inOrder = <T extends { fieldId: string }>(list: T[]) => [...list].sort((a, b) => order.get(a.fieldId)! - order.get(b.fieldId)!);
   const jd = pageJd(true)?.text;
-  const rules = await sendMessage('matchFields', { fields, url, ...(jd ? { jd } : {}) });
-  if (!rules?.ok) return rules ?? { ok: false, error: 'ApplyMind background did not answer — try again.' };
-  let items = await apply(rules.decisions, byId, frame);
+  const extra = { url, ...(jd ? { jd } : {}) };
+  const failed = (e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) });
+
+  // Step 1: what rules know. Plain boxes first, so the page fills at once; boxes that open a list have to be opened
+  // one by one to see their options, so they come after.
+  const isList = (f: ScannedField) => handles.get(f.fieldId)?.combo !== undefined;
+  const [plain, lists] = [fields.filter((f) => !isList(f)), fields.filter(isList)];
+  let decided: FillDecision[] = [];
+  let items: FillReportItem[] = [];
+  if (plain.length) {
+    const rules = await sendMessage('matchFields', { fields: plain, ...extra });
+    if (!rules?.ok) return rules ?? { ok: false, error: 'ApplyMind background did not answer — try again.' };
+    decided = rules.decisions;
+    items = await apply(decided, byId, frame);
+    tracker.register(plain, handles, items);
+  }
+  if (lists.length) {
+    tracker.suppress = true;
+    try {
+      await loadComboOptions({ fields: lists, handles });
+    } finally {
+      tracker.suppress = false;
+    }
+    const rules = await sendMessage('matchFields', { fields: lists, ...extra });
+    if (!rules?.ok) return rules ?? { ok: false, error: 'ApplyMind background did not answer — try again.' };
+    decided = inOrder([...decided, ...rules.decisions]);
+  }
+
+  // Steps 2–4 run in background while the lists are picked on the page: the answer bank, then one AI call for what is left.
+  const open = (ds: FillDecision[]) => ds.some((d) => d.status === 'needs_you');
+  const bankStep = open(decided) ? sendMessage('matchBank', { fields, decisions: decided, url }).catch(failed) : undefined;
+  const aiStep = bankStep?.then((b) =>
+    b?.ok && !open(b.decisions) ? undefined : sendMessage('matchRest', { fields, decisions: b?.ok ? b.decisions : decided, ...extra, ...(b?.ok ? { bankJob: b.bankJob } : {}) }).catch(failed),
+  );
+
+  // Search boxes wait for the site's suggestions, so nothing else waits for them.
+  const searches = new Set(lists.filter((f) => handles.get(f.fieldId)?.combo === 'typeahead').map((f) => f.fieldId));
+  const listIds = new Set(lists.map((f) => f.fieldId));
+  items = [...items, ...(await apply(decided.filter((d) => listIds.has(d.fieldId) && !searches.has(d.fieldId)), byId, frame))];
+  const bank = await bankStep;
+  if (bank?.ok) {
+    items = await applyChanged(items, bank.decisions.filter((d) => !searches.has(d.fieldId)), byId, frame);
+    decided = bank.decisions;
+  }
+  items = inOrder([...items, ...(await apply(decided.filter((d) => searches.has(d.fieldId)), byId, frame))]);
+  if (lists.length) await refillEmptied(items, plain);
   tracker.register(fields, handles, items);
 
-  // Steps 2–4: answer bank, then one AI call for what is left; apply only the fields that changed.
-  if (!items.some((i) => i.status === 'needs_you')) return { ok: true, url, items, page: pageReport() };
-  const ai = await sendMessage('matchRest', { fields, decisions: rules.decisions, url, ...(jd ? { jd } : {}) }).catch((e: unknown) => ({
-    ok: false as const,
-    error: e instanceof Error ? e.message : String(e),
-  }));
+  const ai = await aiStep;
+  if (!aiStep || (!ai && bank?.ok)) return { ok: true, url, items, page: pageReport(), ...(bank?.ok && bank.aiNote ? { aiNote: bank.aiNote } : {}) };
   if (!ai?.ok) return { ok: true, url, items, page: pageReport(), aiNote: ai?.error ?? 'The answer bank / AI step did not answer — unknown questions were left for you.' };
-  items = await applyChanged(items, ai.decisions, byId, frame, false);
+  items = await applyChanged(items, ai.decisions, byId, frame);
   tracker.register(fields, handles, items);
   let context = { company: ai.company, role: ai.role, aiNote: ai.aiNote };
 
@@ -193,7 +226,7 @@ async function fill(only?: ReadonlySet<string>): Promise<FrameFillResult> {
         context = { ...context, aiNote: [context.aiNote, error].filter(Boolean).join(' ') };
         break;
       }
-      items = await applyChanged(items, drafts.decisions, byId, frame, true);
+      items = await applyChanged(items, drafts.decisions, byId, frame);
       tracker.register(fields, handles, items);
       context = { company: drafts.company ?? context.company, role: drafts.role ?? context.role, aiNote: drafts.aiNote };
       if (drafts.done) break;
@@ -203,23 +236,33 @@ async function fill(only?: ReadonlySet<string>): Promise<FrameFillResult> {
   return { ok: true, url, items, page: pageReport(), ...context };
 }
 
-/**
- * Applies only decisions that differ from what is on the page. In the drafts phase, a field the user has
- * typed into meanwhile is left alone.
- */
+/** Some sites empty other boxes when a list is picked (a new country clears the phone number): put those values back once. */
+async function refillEmptied(items: FillReportItem[], plain: ScannedField[]): Promise<void> {
+  const ids = new Set(plain.map((f) => f.fieldId));
+  tracker.suppress = true;
+  try {
+    for (const i of items) {
+      const h = handles.get(i.fieldId);
+      if (h && ids.has(i.fieldId) && i.value && (i.status === 'filled' || i.status === 'suggested') && !currentValueOf(h).trim()) await filler.setValue(h, i.value);
+    }
+  } finally {
+    tracker.suppress = false;
+  }
+}
+
+/** Applies only decisions that differ from what is on the page. A field the user has typed into meanwhile is left alone. */
 async function applyChanged(
   items: FillReportItem[],
   next: FillDecision[],
   byId: Map<string, ScannedField>,
   frame: string,
-  skipTyped: boolean,
 ): Promise<FillReportItem[]> {
   const current = new Map(items.map((i) => [i.fieldId, i]));
   const changed = next.filter((d) => {
     const b = current.get(d.fieldId);
     if (b && lastDecision.get(d.fieldId) !== signature(d)) {
       const h = handles.get(d.fieldId);
-      return !(skipTyped && h && b.value === undefined && currentValueOf(h).trim() !== '');
+      return !(h && b.value === undefined && currentValueOf(h).trim() !== '');
     }
     return !b;
   });

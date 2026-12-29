@@ -32,6 +32,7 @@ export default function App() {
   const [message, setMessage] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
+    void sendMessage('warmUp').catch(() => undefined);
     void (async () => {
       try {
         // Only to say what is missing: a slow or failing database must not keep the popup empty. Fill checks it again.

@@ -86,10 +86,12 @@ function setEditableText(el: HTMLElement, text: string): void {
 
 /** Frameworks update the page just after a click: give a widget a moment before calling it dead. */
 async function settles(done: () => boolean): Promise<boolean> {
-  for (let t = 0; t < 300; t += 25) {
-    if (done()) return true;
-    await wait(25);
-  }
+  return until(done, 300);
+}
+
+/** Checks often instead of waiting a fixed time: most sites answer within a few milliseconds. */
+async function until(done: () => boolean, ms: number): Promise<boolean> {
+  for (const start = performance.now(); performance.now() - start < ms; await wait(10)) if (done()) return true;
   return done();
 }
 
@@ -107,16 +109,20 @@ function clearAriaRadio(h: FieldHandle): void {
 
 async function pickAriaOption(h: FieldHandle, text: string): Promise<boolean> {
   realClick(h.el); // open the dropdown
-  await wait(150);
-  const opt =
-    h.choices?.find((c) => c.text === text)?.el ??
+  const own = h.choices?.find((c) => c.text === text)?.el;
+  const find = () =>
     Array.from(h.el.ownerDocument.querySelectorAll<HTMLElement>('[role="option"]')).find(
       (o) => (o.getAttribute('data-value') ?? o.textContent ?? '').trim() === text && o.offsetParent !== null,
     );
+  await until(() => (own ? own.offsetParent !== null : !!find()), 200);
+  const opt = own ?? find();
   if (!opt) return false;
+  const picked = () => opt.getAttribute('aria-selected') === 'true' || currentValueOf(h) === text;
   realClick(opt);
-  await wait(150);
-  return opt.getAttribute('aria-selected') === 'true' || currentValueOf(h) === text;
+  if (await until(picked, 200)) return true;
+  // A list that is still sliding open ignores the first click.
+  if (opt.offsetParent !== null) realClick(opt);
+  return until(picked, 200);
 }
 
 export class Filler {

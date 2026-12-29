@@ -425,6 +425,38 @@ async function saveAnswers(url: string, entries: CapturedField[], tabId?: number
   return { ok: true, created: changes.create.length, updated: changes.update.length, skipped: changes.skipped.length };
 }
 
+/** Loads the matching model early. Only one that is already on this computer: opening the popup must not start a download. */
+async function warmUp(): Promise<void> {
+  if ((await embeddingsReady()) && (await db.answers.count())) await keepAlive(() => embedLabels(['warm up']));
+}
+
+interface BankStep {
+  decisions: FillDecision[];
+  pastAnswers?: BankResult['pastAnswers'];
+  notes: string[];
+}
+const bankJobs = new Map<string, BankStep>();
+
+/** Steps 2–3: answer bank with local embeddings + guard. Skipped (no model load) when the bank is empty. */
+async function bankStep(fields: ScannedField[], decisions: FillDecision[], tabId: number | undefined): Promise<BankStep> {
+  const candidates = bankCandidates(fields, decisions);
+  if (!candidates.length || !(await db.answers.count())) return { decisions, notes: [] };
+  const settings = await getSettings();
+  await setStage(tabId, (await embeddingsReady()) ? 'Matching your answer bank…' : 'Loading local embeddings (first time only)…');
+  const bank = await keepAlive(async () => {
+    await embedStaleAnswers(false);
+    const emb = await embedLabels(candidates.map((f) => f.label));
+    const vectors = emb.ok ? new Map(candidates.map((f, i) => [f.fieldId, emb.vectors[i]!])) : undefined;
+    return { ...(emb.ok ? {} : { problem: emb.error }), ...matchFromBank(fields, decisions, vectors, await db.answers.toArray(), { autoFill: settings.autoFillThreshold, suggest: settings.suggestThreshold }) };
+  });
+  await markUsed(bank.usedAnswerIds);
+  return {
+    decisions: bank.decisions,
+    pastAnswers: bank.pastAnswers,
+    notes: bank.problem ? [`The matching model could not load, so saved answers were used only for questions worded the same. (${bank.problem})`] : [],
+  };
+}
+
 const handlers: { [K in MessageType]?: Handler<K> } = {
   ping: async () => ({ ok: true, from: 'background' }),
 
@@ -527,31 +559,29 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     return { ok: true, decisions };
   },
 
-  matchRest: async ({ fields, decisions: ruleDecisions, url, jd }, sender) => {
+  warmUp: async () => {
+    void warmUp();
+    return { ok: true };
+  },
+
+  matchBank: async ({ fields, decisions }, sender) => {
+    const bank = await bankStep(fields, decisions, sender.tab?.id);
+    const bankJob = newId();
+    bankJobs.set(bankJob, bank);
+    setTimeout(() => bankJobs.delete(bankJob), DRAFT_JOB_TTL_MS);
+    return { ok: true, decisions: bank.decisions, bankJob, ...(bank.notes.length ? { aiNote: bank.notes.join(' ') } : {}) };
+  },
+
+  matchRest: async ({ fields, decisions: before, url, jd, bankJob }, sender) => {
     const profile = await getProfile();
     if (!profile) return { ok: false, error: NO_PROFILE };
     const settings = await getSettings();
     const tabId = sender.tab?.id;
-    const notes: string[] = [];
-    let decisions = ruleDecisions;
-    let pastAnswers: BankResult['pastAnswers'] | undefined;
-
-    // Steps 2–3: answer bank with local embeddings + guard. Skipped (no model load) when the bank is empty.
-    const candidates = bankCandidates(fields, decisions);
-    const answerCount = await db.answers.count();
-    if (candidates.length && answerCount) {
-      await setStage(tabId, (await embeddingsReady()) ? 'Matching your answer bank…' : 'Loading local embeddings (first time only)…');
-      const bank = await keepAlive(async () => {
-        await embedStaleAnswers(false);
-        const emb = await embedLabels(candidates.map((f) => f.label));
-        const vectors = emb.ok ? new Map(candidates.map((f, i) => [f.fieldId, emb.vectors[i]!])) : undefined;
-        return { ...(emb.ok ? {} : { problem: emb.error }), ...matchFromBank(fields, decisions, vectors, await db.answers.toArray(), { autoFill: settings.autoFillThreshold, suggest: settings.suggestThreshold }) };
-      });
-      decisions = bank.decisions;
-      pastAnswers = bank.pastAnswers;
-      await markUsed(bank.usedAnswerIds);
-      if (bank.problem) notes.push(`The matching model could not load, so saved answers were used only for questions worded the same. (${bank.problem})`);
-    }
+    // Kept in memory: when Chrome restarted the worker in between, the bank is simply asked again.
+    const bank = (bankJob ? bankJobs.get(bankJob) : undefined) ?? (await bankStep(fields, before, tabId));
+    if (bankJob) bankJobs.delete(bankJob);
+    const { decisions, pastAnswers } = bank;
+    const notes = [...bank.notes];
 
     // Step 4: two batched AI requests in parallel — classify (15 s) and drafts (30 s). Classification goes back
     // to the page as soon as it arrives; drafts are collected with `collectDrafts`.
@@ -688,6 +718,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
 
     const startedAt = Date.now();
     const id = tab.id;
+    void warmUp();
     await updateSession(id, async (s) => ({ next: startSession(s, tab.url!, startedAt), result: undefined }));
     progress.set(id, new Map());
     await setStage(tab.id, 'Scanning the form…');

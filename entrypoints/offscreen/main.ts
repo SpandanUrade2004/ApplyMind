@@ -31,11 +31,21 @@ function load(): Promise<FeatureExtractionPipeline> {
   return extractor;
 }
 
+const known = new Map<string, number[]>();
+
 async function embed(texts: string[]): Promise<ResponseOf<'embed'>> {
   if (!texts.length) return { ok: true, vectors: [] };
-  const model = await load();
-  const out = await model(texts, { pooling: 'mean', normalize: true });
-  return { ok: true, vectors: out.tolist() as number[][] };
+  // The same questions come again and again (a second Fill, the next form): each wording is worked out once.
+  if (known.size > 2000) known.clear();
+  const fresh = [...new Set(texts)].filter((t) => !known.has(t));
+  if (fresh.length) {
+    const model = await load();
+    const out = await model(fresh, { pooling: 'mean', normalize: true });
+    (out.tolist() as number[][]).forEach((v, i) => known.set(fresh[i]!, v));
+  }
+  const vectors = texts.map((t) => known.get(t));
+  if (vectors.some((v) => !v)) return embed(texts); // cleared by another request meanwhile
+  return { ok: true, vectors: vectors as number[][] };
 }
 
 browser.runtime.onMessage.addListener((raw: unknown, _sender, sendResponse) => {

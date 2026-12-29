@@ -60,6 +60,7 @@ export default function App() {
   }, [tab?.id, tab?.url]);
 
   useEffect(() => {
+    void sendMessage('warmUp').catch(() => undefined);
     void loadTab();
     const onActivated = () => void loadTab();
     const onUpdated = (_id: number, i: { status?: string }) => {
