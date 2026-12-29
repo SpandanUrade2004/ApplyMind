@@ -186,6 +186,15 @@ test('the popup says what is missing, then always offers the next step', async (
   await expect(form.locator('#_systemfield_name')).toHaveValue('');
   await expect(button('Fill this form')).toBeVisible();
 
+  // A fill that was cut off leaves its last step behind: that is not a running fill.
+  await popup.evaluate(async (id) => {
+    const c = (globalThis as unknown as { chrome: { storage: { session: { set: (v: unknown) => Promise<void> } } } }).chrome;
+    await c.storage.session.set({ [`stage:${id}`]: 'Matching your answer bank…' });
+  }, tab.id);
+  await popup.reload();
+  await expect(button('Fill this form')).toBeEnabled();
+  await expect(popup.getByText('Matching your answer bank…')).toHaveCount(0);
+
   // Turned off on this site: says so, and turns it on again.
   await popup.evaluate(async (site) => {
     const c = (globalThis as unknown as { chrome: { storage: { local: { set: (v: unknown) => Promise<void> } } } }).chrome;
@@ -195,4 +204,16 @@ test('the popup says what is missing, then always offers the next step', async (
   await expect(popup.getByText('turned off on jobs.ashbyhq.com')).toBeVisible();
   await button('Turn on for this site').click();
   await expect(button('Fill this form')).toBeVisible();
+});
+
+test('the popup still works when the profile cannot be read', async ({ context, extensionId }) => {
+  const popup = await context.newPage();
+  await popup.addInitScript(() => {
+    IDBFactory.prototype.open = () => {
+      throw new Error('blocked');
+    };
+    (globalThis as unknown as { chrome: { tabs: { query: unknown } } }).chrome.tabs.query = () => Promise.resolve([{ id: 1, url: 'https://jobs.lever.co/x', windowId: 1 }]);
+  });
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  await expect(popup.getByRole('button', { name: 'Fill this form' })).toBeVisible();
 });

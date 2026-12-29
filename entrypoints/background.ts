@@ -106,7 +106,8 @@ async function keepAlive<T>(work: () => Promise<T>): Promise<T> {
 async function setStage(tabId: number | undefined, text: string | null): Promise<void> {
   if (tabId === undefined) return;
   if (text === null) await browser.storage.session.remove(stageKey(tabId));
-  else await browser.storage.session.set({ [stageKey(tabId)]: text });
+  // A fill cut off by a reload still finishes its AI step here: its late steps must not look like a running fill.
+  else if (progress.has(tabId)) await browser.storage.session.set({ [stageKey(tabId)]: text });
 }
 
 /** The form strip of fills that are running, by tab. Only written while that fill runs, so a late message changes nothing. */
@@ -619,6 +620,9 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     await recordFill(tab.id, tab.url, Date.now(), [result], true);
     return { ok: true };
   },
+
+  // In memory on purpose: when Chrome restarts this worker, the fill it was running is gone too.
+  fillRunning: async ({ tabId }) => ({ ok: true, running: progress.has(tabId) }),
 
   fillProgress: async ({ marks }, sender) => {
     const tabId = sender.tab?.id;

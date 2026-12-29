@@ -22,7 +22,7 @@ interface Tab {
 export default function App() {
   const [tab, setTab] = useState<Tab | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [hasProfile, setHasProfile] = useState(false);
+  const [hasProfile, setHasProfile] = useState(true);
   const [ready, setReady] = useState(false);
   const [state, setState] = useState<TabFillState | null>(null);
   const [marks, setMarks] = useState<ProgressMark[]>([]);
@@ -33,18 +33,31 @@ export default function App() {
 
   useEffect(() => {
     void (async () => {
-      const [[t], s, profile] = await Promise.all([browser.tabs.query({ active: true, currentWindow: true }), getSettings(), getProfile()]);
-      setSettings(s);
-      setHasProfile(!!profile);
-      if (t?.id !== undefined) {
-        const keys = [fillStateKey(t.id), stageKey(t.id), progressKey(t.id)] as const;
-        const now = await browser.storage.session.get([...keys]);
-        setState((now[keys[0]] as TabFillState | undefined) ?? null);
-        setStage((now[keys[1]] as string | undefined) ?? '');
-        setMarks((now[keys[2]] as ProgressMark[] | undefined) ?? []);
-        setTab({ id: t.id, url: t.url ?? '', windowId: t.windowId });
+      try {
+        // Only to say what is missing: a slow or failing database must not keep the popup empty. Fill checks it again.
+        const profile = getProfile().then((p) => setHasProfile(!!p)).catch(() => undefined);
+        const [[t], s] = await Promise.all([browser.tabs.query({ active: true, currentWindow: true }), getSettings()]);
+        setSettings(s);
+        if (t?.id !== undefined) {
+          setTab({ id: t.id, url: t.url ?? '', windowId: t.windowId });
+          const keys = [fillStateKey(t.id), stageKey(t.id), progressKey(t.id)] as const;
+          const wait = <T,>(ms: number, otherwise: T) => new Promise<T>((r) => setTimeout(() => r(otherwise), ms));
+          const [now, live] = await Promise.all([
+            browser.storage.session.get([...keys]),
+            Promise.race([sendMessage('fillRunning', { tabId: t.id }).catch(() => null), wait(1000, null)]),
+            Promise.race([profile, wait(500, undefined)]),
+          ]);
+          setState((now[keys[0]] as TabFillState | undefined) ?? null);
+          if (live?.ok && live.running) {
+            setStage((now[keys[1]] as string | undefined) ?? 'Filling…');
+            setMarks((now[keys[2]] as ProgressMark[] | undefined) ?? []);
+          }
+        }
+      } catch (e) {
+        fail(e);
+      } finally {
+        setReady(true);
       }
-      setReady(true);
     })();
   }, []);
 

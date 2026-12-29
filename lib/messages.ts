@@ -136,6 +136,8 @@ export interface MessageMap {
   redraftField: { req: { tabId: number; fieldId: string; change: DraftChange }; res: EditResult };
   /** Side panel: show this field on the page. `value` is what it holds now. */
   locateField: { req: { tabId: number; fieldId: string; focus?: boolean }; res: { ok: true; value: string } | Fail };
+  /** Popup: is a fill running in this tab right now? What session storage says may be left over from one that was cut off. */
+  fillRunning: { req: { tabId: number }; res: { ok: true; running: boolean } };
   /** Content script: the strip's marks so far, while it fills. */
   fillProgress: { req: { marks: ProgressMark[] }; res: { ok: true } };
   /**
