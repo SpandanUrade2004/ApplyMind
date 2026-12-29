@@ -1,0 +1,65 @@
+<!doctype html>
+<!--
+  SYNTHETIC fixture for long dropdowns with a search, as on large career sites. Not a copy of any real site.
+  Every list shows its first few options (or none) until something is typed, and answers a second later; until then the
+  old options stay. The options are redrawn once more just after they arrive, and a pick shows after a moment.
+  data-search: what the site searches in ("text" = the option as shown). data-refs="no": the input does not point to its list.
+  data-role="no": a plain input that only has aria-autocomplete.
+-->
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Apply at Acme</title></head>
+  <body>
+    <form>
+      <label for="first">First name</label><input id="first" />
+      <div data-id="code" data-label="Country Phone Code" data-list="codes" data-first="3"></div>
+      <label for="phone">Phone number</label><input id="phone" type="tel" />
+      <div data-id="country" data-label="Country" data-list="codes" data-first="0" data-refs="no"></div>
+      <div data-id="home" data-label="Country of residence" data-list="names" data-first="4" data-role="no"></div>
+      <div data-id="city" data-label="Current city" data-list="cities" data-first="2"></div>
+      <div data-id="college" data-label="College name" data-list="colleges" data-first="2" data-role="no"></div>
+      <button type="submit">Submit</button>
+    </form>
+    <script>
+      const LISTS = {
+        codes: ['AFG (+93)', 'ALB (+355)', 'DZA (+213)', 'CAN (+1)', 'IDN (+62)', 'IND (+91)', 'IOT (+246)', 'USA (+1)'],
+        names: ['Afghanistan', 'Albania', 'Algeria', 'Andorra', 'British Indian Ocean Territory', 'India', 'Indonesia'],
+        cities: ['Agra, India', 'Ajmer, India', 'Pune, Maharashtra, India', 'Punta Cana, Dominican Republic'],
+        colleges: ['Abc College', 'Xyz College'],
+      };
+      document.querySelectorAll('[data-list]').forEach((root) => {
+        const { id, label, list, first, refs, role } = root.dataset;
+        const all = LISTS[list];
+        root.innerHTML = `<label for="${id}">${label}</label><input id="${id}" autocomplete="off" aria-autocomplete="list" ${role === 'no' ? '' : 'role="combobox" aria-expanded="false"'} />`;
+        const input = root.querySelector('input');
+        let menu, timer;
+        const close = () => { menu?.remove(); menu = undefined; clearTimeout(timer); input.removeAttribute('aria-controls'); };
+        const show = (options) => {
+          if (!menu) {
+            menu = document.createElement('div');
+            menu.id = `${id}-list`;
+            menu.setAttribute('role', 'listbox');
+            root.append(menu);
+            if (refs !== 'no') input.setAttribute('aria-controls', menu.id);
+          }
+          menu.innerHTML = options.map((o) => `<div role="option">${o}</div>`).join('') || 'No results';
+          menu.querySelectorAll('[role=option]').forEach((o) => o.addEventListener('click', () => setTimeout(() => { input.value = o.textContent; input.dataset.picked = o.textContent; close(); }, 300)));
+        };
+        const start = () => { if (!menu && Number(first)) show(all.slice(0, Number(first))); };
+        input.addEventListener('mousedown', start);
+        input.addEventListener('input', () => {
+          delete input.dataset.picked;
+          clearTimeout(timer);
+          const q = input.value.toLowerCase();
+          if (!q) return;
+          start();
+          timer = setTimeout(() => {
+            const hits = all.filter((o) => o.toLowerCase().includes(q));
+            show(hits);
+            timer = setTimeout(() => show(hits), 5); // redrawn: the first elements are gone
+          }, 1000);
+        });
+        input.addEventListener('focusout', () => setTimeout(close, 400));
+      });
+    </script>
+  </body>
+</html>

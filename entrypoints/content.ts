@@ -71,6 +71,8 @@ function progress(id: string | undefined, status: ProgressMark['status'], now = 
   void sendMessage('fillProgress', { marks }).catch(() => undefined);
 }
 
+const PICKED = 'Picked from the site’s suggestions — check it';
+
 async function apply(decisions: FillDecision[], byId: Map<string, ScannedField>, frame: string): Promise<FillReportItem[]> {
   const items: FillReportItem[] = [];
   tracker.suppress = true;
@@ -80,12 +82,20 @@ async function apply(decisions: FillDecision[], byId: Map<string, ScannedField>,
       if (!h) continue;
       lastDecision.set(d.fieldId, signature(d));
       const f = byId.get(d.fieldId);
-      let item: FillReportItem = { ...d, frame, kind: f?.kind, ...(f?.options ? { options: f.options } : {}), ...(f?.maxLength ? { maxLength: f.maxLength } : {}) };
+      const { wanted, ...plainDecision } = d;
+      let item: FillReportItem = { ...plainDecision, frame, kind: f?.kind, ...(f?.options ? { options: f.options } : {}), ...(f?.maxLength ? { maxLength: f.maxLength } : {}) };
       if ((d.status === 'filled' || d.status === 'suggested') && d.value !== undefined) {
-        const applied = await filler.setValue(h, d.value);
+        const applied = await filler.setValue(h, d.value, d.fieldType);
         // The site's suggestion may be another place of the same name: ask for a look.
-        if (applied.picked && applied.picked !== d.value) item = { ...item, status: 'suggested', value: applied.picked, note: 'Picked from the site’s suggestions — check it' };
+        if (applied.picked && applied.sure) item = { ...item, value: applied.picked };
+        else if (applied.picked && applied.picked !== d.value) item = { ...item, status: 'suggested', value: applied.picked, note: PICKED };
+        else if (applied.picked && h.soft) item = { ...item, status: 'suggested', note: 'Typed in, but not picked from the site’s list — check it' };
         if (!applied.ok) item = { ...item, status: 'needs_you', source: 'none', note: applied.error ?? 'Could not fill this field' };
+      }
+      if (wanted !== undefined && h.combo) {
+        const found = await filler.setValue(h, wanted, d.fieldType);
+        if (found.ok) item = { ...item, status: found.picked && !found.sure ? 'suggested' : 'filled', source: 'profile', value: found.picked ?? wanted, note: found.picked && !found.sure ? PICKED : 'From your profile' };
+        else item = { ...item, note: found.error ?? item.note };
       }
       filler.highlight(h, item.status, tooltipFor(item));
       items.push(item);
@@ -189,7 +199,8 @@ async function fill(only?: ReadonlySet<string>): Promise<FrameFillResult> {
   );
 
   // Search boxes wait for the site's suggestions, so nothing else waits for them.
-  const searches = new Set(lists.filter((f) => handles.get(f.fieldId)?.combo === 'typeahead').map((f) => f.fieldId));
+  const wanted = new Set(decided.flatMap((d) => (d.wanted === undefined ? [] : [d.fieldId])));
+  const searches = new Set(lists.filter((f) => handles.get(f.fieldId)?.combo === 'typeahead' || wanted.has(f.fieldId)).map((f) => f.fieldId));
   const listIds = new Set(lists.map((f) => f.fieldId));
   items = [...items, ...(await apply(decided.filter((d) => listIds.has(d.fieldId) && !searches.has(d.fieldId)), byId, frame))];
   const bank = await bankStep;
@@ -260,6 +271,7 @@ async function applyChanged(
   const current = new Map(items.map((i) => [i.fieldId, i]));
   const changed = next.filter((d) => {
     const b = current.get(d.fieldId);
+    if (b && d.status === 'needs_you' && (b.status === 'filled' || b.status === 'suggested')) return false; // found on the page meanwhile
     if (b && lastDecision.get(d.fieldId) !== signature(d)) {
       const h = handles.get(d.fieldId);
       return !(h && b.value === undefined && currentValueOf(h).trim() !== '');

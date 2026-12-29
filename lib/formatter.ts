@@ -1,4 +1,5 @@
 // Fits a profile value to its control (section 8.3). Pure functions; unit-tested.
+import { matchCountry } from './countries';
 import type { FieldType } from './fieldTypes';
 import type { ScannedField } from './types';
 
@@ -228,6 +229,8 @@ function numericFor(type: FieldType, value: string): { value: number; unit: Unit
   }
 }
 
+export const isCountryType = (type: FieldType | undefined): boolean => type === 'country' || type === 'phone_country_code';
+
 function candidatesFor(type: FieldType, value: string): string[] {
   const out = [value];
   if (type === 'notice_period' && parseNumber(value) === 0) out.push('Immediate', 'Immediately', 'Immediate joiner', '0 days', '0');
@@ -244,6 +247,10 @@ function fitChoice(type: FieldType, value: string, f: ScannedField): FormatResul
   if (/^(yes|no)$/i.test(value)) {
     const hit = pickYesNo(options, value);
     return hit ? { ok: true, value: hit } : { ok: false, reason: `No option matches "${value}"` };
+  }
+  if (isCountryType(type)) {
+    const hit = matchCountry(options, value);
+    if (hit) return { ok: true, value: hit };
   }
   const values = MULTI_VALUE_TYPES.has(type) ? value.split(/\s*,\s*/) : [value];
   for (const v of values) {

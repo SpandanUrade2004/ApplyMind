@@ -264,7 +264,7 @@ const SPECS: FieldTypeSpec[] = [
     type: 'phone',
     answerType: 'fixed',
     labelPatterns: [/\b(phone|mobile|cell|whatsapp)\b/i, /\bcontact\s*(no|number|#)/i],
-    exclude: [/\b(alternate|alternative|secondary|other|emergency)\b/i, /\b(phone|mobile|device)\s*(type|model|os|brand)\b/i, /\b(country|dial(ling|ing)?|isd)\s*code\b(?!\s*\))/i, /\bextension\b/i, /\b(mobile|phone|cell)\s*(apps?|application|development|developer|testing|games?)\b/i],
+    exclude: [/\b(alternate|alternative|secondary|other|emergency)\b/i, /\b(phone|mobile|device)\s*(type|model|os|brand)\b/i, /\b(country|dial(ling|ing)?|isd)\s*code\b(?!\s*\))/i, /\bcountry(\s*\/?\s*(region|territory))?\s*(tele)?(phone|dial(l?ing)?|calling|mobile)\s*code\b(?!\s*\))/i, /\bextension\b/i, /\b(mobile|phone|cell)\s*(apps?|application|development|developer|testing|games?)\b/i],
     fromProfile: (p) => v(p.identity.phone),
   }),
   spec({
@@ -331,7 +331,7 @@ const SPECS: FieldTypeSpec[] = [
   spec({
     type: 'phone_country_code',
     answerType: 'fixed',
-    labelPatterns: [/\b(country|dial(ling|ing)?|isd)\s*code\b/i],
+    labelPatterns: [/\b(country|dial(ling|ing)?|isd)\s*code\b/i, /\bcountry(\s*\/?\s*(region|territory))?\s*(tele)?(phone|dial(l?ing)?|calling|mobile)\s*code\b/i],
     exclude: [/\b(with|including|without)\b/i],
     fromProfile: dialCode,
   }),

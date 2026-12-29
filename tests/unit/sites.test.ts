@@ -2,7 +2,7 @@
 // Week 9: Greenhouse and Lever adapters, list-opening text boxes, checkbox groups and legal questions.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { bestSuggestion } from '@/lib/combo';
+import { bestSuggestion, LIST_TIMING } from '@/lib/combo';
 import { classifyField } from '@/lib/fieldTypes';
 import { Filler } from '@/lib/filler';
 import { readJd } from '@/lib/jd';
@@ -10,6 +10,9 @@ import { readJobInfo } from '@/lib/jobInfo';
 import { formKey } from '@/lib/metrics';
 import { currentValueOf, loadComboOptions, scan } from '@/lib/scanner';
 import { pickAdapter } from '@/lib/sites';
+
+// The fixtures answer after 120 ms: no need to wait as long as for a real site.
+Object.assign(LIST_TIMING, { firstMs: 600, laterMs: 400, quietMs: 400, nothingFoundMs: 300, tickMs: 300 });
 
 const GH = 'https://job-boards.greenhouse.io/acme/jobs/1';
 const LV = 'https://jobs.lever.co/acme/123/apply';
@@ -53,7 +56,7 @@ describe('Greenhouse', () => {
     const city = by('Location (City)').handle;
     expect(await filler.setValue(notice, '30 days')).toEqual({ ok: true });
     expect(currentValueOf(notice)).toBe('30 days');
-    expect(await filler.setValue(city, 'Pune')).toEqual({ ok: true, picked: 'Pune, Maharashtra, India' });
+    expect(await filler.setValue(city, 'Pune')).toEqual({ ok: true, picked: 'Pune, Maharashtra, India', sure: false });
     await filler.revertAll();
     expect([currentValueOf(notice), currentValueOf(city)]).toEqual(['', '']);
   });
@@ -95,7 +98,7 @@ describe('Lever', () => {
     const { by } = await load('lever', LV);
     const filler = new Filler();
     const city = by('Current location').handle;
-    expect(await filler.setValue(city, 'Pune')).toMatchObject({ ok: true, picked: 'Pune, Maharashtra, India' });
+    expect(await filler.setValue(city, 'Pune')).toMatchObject({ ok: true, picked: 'Pune, Maharashtra, India', sure: false });
     expect(document.querySelector<HTMLInputElement>('#selected-location')!.value).toContain('Pune');
     await filler.revertAll();
     expect((city.el as HTMLInputElement).value).toBe('');

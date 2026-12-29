@@ -20,6 +20,8 @@ export interface FillDecision {
   confidence?: number;
   /** AI drafts: the profile facts the text relies on. */
   usedFacts?: string[];
+  /** The profile's answer, when a list did not show it among its first options. Removed once the list has been searched. */
+  wanted?: string;
   /** Plain-words reason shown in the tooltip and side panel. */
   note?: string;
 }
@@ -54,6 +56,9 @@ function convertedScore(type: FieldType, profile: Profile, label: string): { val
   }
   return undefined;
 }
+
+/** Lists long enough to have a search. */
+const SEARCHED_LISTS: ReadonlySet<FieldType> = new Set(['country', 'phone_country_code', 'city', 'state', 'current_location', 'college', 'degree', 'branch']);
 
 export function matchField(field: ScannedField, profile: Profile, opts: MatchOptions = {}): FillDecision {
   const base = { fieldId: field.fieldId, label: field.label, source: 'none' as const };
@@ -106,7 +111,11 @@ export function matchField(field: ScannedField, profile: Profile, opts: MatchOpt
   if (value === undefined) return { ...withType, status: 'needs_you', note: 'No value in your profile for this' };
 
   const formatted = formatValue(type, value, field);
-  if (!formatted.ok) return { ...withType, status: 'needs_you', note: formatted.reason };
+  if (!formatted.ok) {
+    // A long list may show only its first options until something is typed: the content script searches it for this.
+    const wanted = field.kind === 'combobox' && SEARCHED_LISTS.has(type) ? { wanted: value } : {};
+    return { ...withType, status: 'needs_you', note: formatted.reason, ...wanted };
+  }
 
   const note = conversionNote ?? formatted.suggestion;
   return {

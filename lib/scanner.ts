@@ -1,7 +1,7 @@
 // DOM field discovery + label extraction (section 8.1). Runs in the content script, in every frame.
 // Pure DOM code: no extension APIs, so it is unit-tested with jsdom.
 import type { FieldKind, ScannedField } from './types';
-import { comboBox, comboValue, isComboInput, readComboOptions } from './combo';
+import { comboBox, comboValue, isComboInput, readComboOptions, suggestsOptions } from './combo';
 import { isSecretControl, isSecretLabel } from './secrets';
 import { cleanText, stripRequiredMarker, tidy, type SiteAdapter } from './sites/types';
 
@@ -28,6 +28,8 @@ export interface FieldHandle {
   multi?: boolean;
   /** Text box that opens a list: 'menu' has fixed options, 'typeahead' suggests as you type (lib/combo.ts). */
   combo?: 'menu' | 'typeahead';
+  /** The typeahead may accept text that is not on its list: typed text stays when nothing fits. */
+  soft?: boolean;
   /** Selector for a typeahead's suggestions, where the site does not mark them up as a listbox. */
   suggestions?: string;
 }
@@ -466,7 +468,7 @@ export function scan(root: Document = document, adapter?: SiteAdapter): ScanResu
       }
       if (el instanceof HTMLInputElement && el.pattern) extra.pattern = el.pattern;
       const suggestions = adapter?.typeahead?.(el);
-      const combo: Partial<FieldHandle> = suggestions ? { combo: 'typeahead', suggestions } : isComboInput(el) ? { combo: 'menu' } : {};
+      const combo: Partial<FieldHandle> = suggestions ? { combo: 'typeahead', suggestions } : isComboInput(el) ? { combo: 'menu' } : suggestsOptions(el) ? { combo: 'typeahead', soft: true } : {};
       add(
         { kind: combo.combo === 'menu' ? 'combobox' : kind, el, container: widget ?? (isComboInput(el) ? comboBox(el) : el), aria: false, ...combo, ...(choices ? { choices } : {}) },
         { ...meta, required: meta.required || el.required || el.getAttribute('aria-required') === 'true' },

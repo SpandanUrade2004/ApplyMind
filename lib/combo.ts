@@ -19,7 +19,8 @@ export function comboValue(input: HTMLInputElement): string {
   const box = comboBox(input);
   if (box === input) return input.value;
   const chosen = [...box.querySelectorAll('[class*="single-value"], [class*="singleValue"], [class*="multi-value__label"]')].map(text).filter(Boolean);
-  return chosen.join(', ');
+  if (chosen.length || box.querySelector('[class*="value-container"], [class*="ValueContainer"], [class*="placeholder"]')) return chosen.join(', ');
+  return input.value; // some other box of that name around a plain input
 }
 
 /** Focus the way the page expects. While the side panel has the focus, Chrome sends the page no focus events. */
@@ -42,48 +43,47 @@ function press(el: HTMLElement, key: string, keyCode: number): void {
 
 function mouse(el: HTMLElement): void {
   const opts = { bubbles: true, cancelable: true, button: 0 };
+  const PE = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+  el.dispatchEvent(new MouseEvent('mouseover', opts));
+  el.dispatchEvent(new PE('pointerdown', opts));
   el.dispatchEvent(new MouseEvent('mousedown', opts));
+  el.dispatchEvent(new PE('pointerup', opts));
   el.dispatchEvent(new MouseEvent('mouseup', opts));
   el.click();
 }
 
-/** The options on screen: from the listbox the input points to, or the site's own selector for its list. */
-function openOptions(input: HTMLElement, selector?: string): HTMLElement[] {
-  const doc = input.ownerDocument;
-  if (selector) return [...doc.querySelectorAll<HTMLElement>(selector)];
+const shown = (el: HTMLElement) => el.offsetParent !== null || el.getClientRects().length > 0;
+
+/** Lists on screen before this one was opened: they belong to other fields. */
+const visibleLists = (doc: Document) => new Set([...doc.querySelectorAll<HTMLElement>('[role="listbox"]')].filter(shown));
+
+/** This input's list: the one it points to, else the only one that appeared since it was opened. */
+function listOf(input: HTMLElement, before?: ReadonlySet<Element>): Element | null {
   const id = input.getAttribute('aria-controls') ?? input.getAttribute('aria-owns');
-  const list = id ? doc.getElementById(id) : null;
+  if (id) return input.ownerDocument.getElementById(id);
+  if (!before) return null;
+  const fresh = [...visibleLists(input.ownerDocument)].filter((l) => !before.has(l));
+  return fresh.length === 1 ? fresh[0]! : null;
+}
+
+/** The options on screen: from the input's list, or the site's own selector for it. */
+function openOptions(input: HTMLElement, selector?: string, before?: ReadonlySet<Element>): HTMLElement[] {
+  if (selector) return [...input.ownerDocument.querySelectorAll<HTMLElement>(selector)];
+  const list = listOf(input, before);
   return list ? [...list.querySelectorAll<HTMLElement>('[role="option"]')].filter((o) => o.getAttribute('aria-disabled') !== 'true') : [];
 }
 
-async function waitForOptions(input: HTMLElement, ms: number, selector?: string): Promise<HTMLElement[]> {
-  const start = performance.now();
-  for (;;) {
-    const found = openOptions(input, selector);
-    const spent = performance.now() - start;
-    if (found.length || spent >= ms || (spent > NOTHING_FOUND_MS && saysNothingFound(input))) return found;
-    await wait(POLL_MS);
-  }
-}
-
 const POLL_MS = 10;
-/** A list may say "No options" for a moment before the site's answer arrives. */
-const NOTHING_FOUND_MS = 800;
-function saysNothingFound(input: HTMLElement): boolean {
-  const id = input.getAttribute('aria-controls') ?? input.getAttribute('aria-owns');
-  const list = id ? input.ownerDocument.getElementById(id) : null;
-  return !!list && /^no (options|results?|match(es)?|locations?|items?)\b/i.test(text(list));
+async function until(done: () => boolean, ms: number): Promise<boolean> {
+  for (const start = performance.now(); performance.now() - start < ms; await wait(POLL_MS)) if (done()) return true;
+  return done();
 }
 
-/** Waits until the widget shows a change, instead of a fixed time. */
-async function changed(input: HTMLInputElement, before: string, ms: number): Promise<void> {
-  for (const start = performance.now(); comboValue(input) === before && performance.now() - start < ms; ) await wait(POLL_MS);
-}
-
-async function open(input: HTMLInputElement): Promise<HTMLElement[]> {
+async function open(input: HTMLInputElement, before = visibleLists(input.ownerDocument)): Promise<HTMLElement[]> {
   focus(input);
-  if (!openOptions(input).length) mouse(comboBox(input));
-  return waitForOptions(input, 250);
+  if (!openOptions(input, undefined, before).length) mouse(comboBox(input));
+  await until(() => openOptions(input, undefined, before).length > 0, 250);
+  return openOptions(input, undefined, before);
 }
 
 async function close(input: HTMLInputElement): Promise<void> {
@@ -99,21 +99,15 @@ export async function readComboOptions(input: HTMLInputElement): Promise<string[
   return [...new Set(options)];
 }
 
-/** A widget may show only part of the option it was given: Greenhouse's country box turns "India +91" into "+91". */
-function showsPick(shown: string, value: string, before: string): boolean {
-  if (shown === value) return true;
-  return shown !== '' && shown !== before && ` ${value} `.includes(` ${shown} `);
+/** Text boxes that suggest options without being marked as a combobox: they may also accept text that is not on the list. */
+export function suggestsOptions(el: Element): boolean {
+  return el instanceof HTMLInputElement && el.getAttribute('role') !== 'combobox' && (/^(list|both)$/.test(el.getAttribute('aria-autocomplete') ?? '') || el.getAttribute('aria-haspopup') === 'listbox');
 }
 
-export async function pickCombo(input: HTMLInputElement, value: string): Promise<boolean> {
-  const before = comboValue(input);
-  const option = (await open(input)).find((o) => text(o) === value);
-  if (option) {
-    mouse(option);
-    await changed(input, before, 150);
-  }
-  await close(input);
-  return showsPick(comboValue(input), value, before);
+/** A widget may show only part of the option it was given: Greenhouse's country box turns "India +91" into "+91". */
+export function showsPick(shown: string, value: string, before: string): boolean {
+  if (shown === value) return true;
+  return shown !== '' && shown !== before && ` ${value} `.includes(` ${shown} `);
 }
 
 function type(input: HTMLInputElement, value: string): void {
@@ -132,29 +126,79 @@ export function bestSuggestion(options: string[], value: string): string | undef
   return options.find((o) => norm(o) === want) ?? options.find((o) => norm(o.split(',')[0]!) === want);
 }
 
+export interface ListSearch {
+  /** The option to take out of those on screen, if it is among them. */
+  match: (options: string[]) => string | undefined;
+  /** What to type, best first. */
+  queries: string[];
+  /** Look at the list before typing (menus that show their options at once). */
+  openFirst?: boolean;
+  /** The site's own selector for its suggestions. */
+  selector?: string;
+}
+
+/** Long lists load after typing. Until then they are empty, show the old options, or even "No results". */
+export const LIST_TIMING = { firstMs: 4000, laterMs: 2500, quietMs: 2500, nothingFoundMs: 1800, tickMs: 1500 };
+
 /**
- * Types into a typeahead and picks the matching suggestion. Without one the box is emptied again: the site would
- * throw away (or refuse) text that was not picked from its list. Returns the text of the pick.
+ * Finds an option and ticks it. The list is watched until the wanted option is there: its first options after typing are
+ * often still the old ones. Without the option the box is emptied again, because the site would throw away (or refuse)
+ * text that was not picked from its list. Returns the option's text and what the box shows now.
  */
-export async function pickTypeahead(input: HTMLInputElement, value: string, selector?: string, timeoutMs = 2500): Promise<string | undefined> {
-  focus(input);
-  type(input, value);
-  const options = await waitForOptions(input, timeoutMs, selector);
-  const want = bestSuggestion(options.map(text), value);
-  const option = want === undefined ? undefined : options.find((o) => text(o) === want);
-  if (option) {
-    const typed = comboValue(input);
-    mouse(option);
-    await changed(input, typed, 150);
+export async function pickFromList(input: HTMLInputElement, s: ListSearch): Promise<{ option: string; shown: string } | undefined> {
+  const before = visibleLists(input.ownerDocument);
+  const options = () => openOptions(input, s.selector, before);
+  const wanted = () => {
+    const all = options();
+    const want = s.match(all.map(text).filter(Boolean));
+    return want === undefined ? undefined : all.find((o) => text(o) === want);
+  };
+
+  /** Waits for the option. Gives up early only when the list has stopped changing or says that it found nothing. */
+  async function appears(maxMs: number): Promise<boolean> {
+    const start = performance.now();
+    let last = '';
+    let lastChange = start;
+    for (;;) {
+      if (wanted()) return true;
+      const now = performance.now();
+      const list = listOf(input, before);
+      const state = list ? text(list) : options().map(text).join();
+      if (state !== last) [last, lastChange] = [state, now];
+      if (now - start >= maxMs || (state && now - lastChange > LIST_TIMING.quietMs)) return false;
+      if (now - start > LIST_TIMING.nothingFoundMs && /^no (options|results?|match(es)?|locations?|items?|data|records?)\b/i.test(state)) return false;
+      await wait(POLL_MS);
+    }
   }
-  const shown = comboValue(input);
-  if (option && shown) {
-    blur(input);
-    return shown;
+
+  /** Lists are redrawn while they load, so a click can land on an option that is already gone: look again and repeat. */
+  async function tick(): Promise<{ option: string; shown: string } | undefined> {
+    for (let i = 0; i < 3; i++) {
+      const option = wanted();
+      if (!option) break;
+      const [name, typed] = [text(option), comboValue(input)];
+      mouse(option);
+      const taken = () => (comboValue(input) !== typed && comboValue(input) !== '') || (!options().some(shown) && comboValue(input) !== '');
+      if (await until(taken, LIST_TIMING.tickMs)) return { option: name, shown: comboValue(input) };
+    }
+    return undefined;
   }
-  type(input, '');
+
+  let done: { option: string; shown: string } | undefined;
+  if (s.openFirst) {
+    await open(input, before);
+    done = await tick();
+  }
+  for (const [i, q] of s.queries.entries()) {
+    if (done) break;
+    focus(input);
+    type(input, q);
+    if (await appears(i === 0 ? LIST_TIMING.firstMs : LIST_TIMING.laterMs)) done = await tick();
+  }
+  if (!done) type(input, '');
   await close(input);
-  return undefined;
+  // Some widgets write the value only when they lose the focus.
+  return done && { option: done.option, shown: comboValue(input) || done.shown };
 }
 
 /** Empties the widget (Revert all). */
