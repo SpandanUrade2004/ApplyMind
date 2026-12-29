@@ -5,22 +5,23 @@ import { LLM_CLASSIFIABLE_FIELD_TYPES } from '@/lib/fieldTypes';
 import { parseProfileJson } from '@/lib/profile';
 import { draftOpenAnswersPrompt } from '@/lib/prompts';
 import { assertNoPII, makeRedactor } from '@/lib/redact';
-import { classifyCaseSchema, draftCaseSchema, extractJdCaseSchema, rewriteCaseSchema, rewriteInput, scoreExtractJd, scoreRewrite, passRate, scoreClassify, scoreDraft, withIdentity } from '../model-cases/score';
+import { answerCaseSchema, scoreAnswers, classifyCaseSchema, draftCaseSchema, extractJdCaseSchema, rewriteCaseSchema, rewriteInput, scoreExtractJd, scoreRewrite, passRate, scoreClassify, scoreDraft, withIdentity } from '../model-cases/score';
 
 const load = (f: string) => JSON.parse(readFileSync(`tests/model-cases/${f}.json`, 'utf8')) as unknown;
 const classify = classifyCaseSchema.array().parse(load('classify_fields'));
 const drafts = draftCaseSchema.array().parse(load('draft_open_answers'));
 const jds = extractJdCaseSchema.array().parse(load('extract_jd'));
+const answers = answerCaseSchema.array().parse(load('answer_from_facts'));
 const rewrites = rewriteCaseSchema.array().parse(load('rewrite_bullet'));
 const parsed = parseProfileJson(readFileSync('data/profile.example.json', 'utf8'));
 if (!parsed.ok) throw new Error(parsed.errors.join('\n'));
 const { identity } = parsed.profile;
 
 describe('model case files', () => {
-  it('has 30–50 cases with unique ids and real field types', () => {
-    const all = [...classify, ...drafts, ...jds, ...rewrites];
+  it('has 30–60 cases with unique ids and real field types', () => {
+    const all = [...classify, ...drafts, ...jds, ...rewrites, ...answers];
     expect(all.length).toBeGreaterThanOrEqual(30);
-    expect(all.length).toBeLessThanOrEqual(50);
+    expect(all.length).toBeLessThanOrEqual(60);
     expect(new Set(classify.map((c) => c.id)).size).toBe(classify.length);
     expect(new Set(drafts.map((c) => c.id)).size).toBe(drafts.length);
     for (const c of classify) for (const t of c.expect) expect(LLM_CLASSIFIABLE_FIELD_TYPES).toContain(t);
@@ -42,6 +43,12 @@ describe('model case files', () => {
 });
 
 describe('scoring', () => {
+  it('answers: the right option or an honest "the facts do not say"', () => {
+    const a = (fieldId: string, answer: string | null) => ({ fieldId, answer, fact: null, confidence: 1 });
+    const r = scoreAnswers(answers, { answers: [a('stage', 'Recent graduate'), a('unknown-skill', 'No'), a('wish', null)] });
+    expect(Object.fromEntries(r.map((x) => [x.id, x.pass]))).toEqual({ stage: true, internship: false, area: false, 'unknown-skill': false, wish: true, manager: true });
+  });
+
   it('classify: accepted alternatives pass, wrong or missing answers fail', () => {
     const cases = classify.filter((c) => ['ctc-current', 'immediate', 'notice'].includes(c.id));
     const out = { fields: [

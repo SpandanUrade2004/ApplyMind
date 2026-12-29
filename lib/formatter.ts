@@ -1,5 +1,5 @@
 // Fits a profile value to its control (section 8.3). Pure functions; unit-tested.
-import { matchCountry } from './countries';
+import { isCountryWord, knownCountry, matchCountry } from './countries';
 import type { FieldType } from './fieldTypes';
 import type { ScannedField } from './types';
 
@@ -229,7 +229,7 @@ function numericFor(type: FieldType, value: string): { value: number; unit: Unit
   }
 }
 
-export const isCountryType = (type: FieldType | undefined): boolean => type === 'country' || type === 'phone_country_code';
+export const isCountryType = (type: FieldType | undefined): boolean => type === 'country' || type === 'phone_country_code' || type === 'citizenship';
 
 function candidatesFor(type: FieldType, value: string): string[] {
   const out = [value];
@@ -239,6 +239,42 @@ function candidatesFor(type: FieldType, value: string): string[] {
   if (type === 'available_from' && /^immediate(ly)?$/i.test(value)) out.push('Immediately', 'Immediate', 'Right away', 'ASAP', 'As soon as possible');
   if (type === 'degree') out.push(value.replace(/\./g, ''), value.replace(/\./g, '').replace(/\s+/g, ''));
   return out;
+}
+
+const GENDER_WORDS = [['male', 'man', 'm', 'boy'], ['female', 'woman', 'f', 'girl']];
+/** Short names of a degree, its full name, and its level. */
+const DEGREES: Array<{ short: RegExp; full: RegExp; level: 'bachelor' | 'master' }> = [
+  { short: /^b\s?(tech|e)$/, full: /^bachelors? (of|in) (technology|engineering)$/, level: 'bachelor' },
+  { short: /^b\s?sc$/, full: /^bachelors? (of|in) science$/, level: 'bachelor' },
+  { short: /^b\s?com$/, full: /^bachelors? (of|in) commerce$/, level: 'bachelor' },
+  { short: /^b\s?a$/, full: /^bachelors? (of|in) arts$/, level: 'bachelor' },
+  { short: /^bca$/, full: /^bachelors? (of|in) computer applications?$/, level: 'bachelor' },
+  { short: /^bba$/, full: /^bachelors? (of|in) business administration$/, level: 'bachelor' },
+  { short: /^m\s?(tech|e)$/, full: /^masters? (of|in) (technology|engineering)$/, level: 'master' },
+  { short: /^m\s?sc$/, full: /^masters? (of|in) science$/, level: 'master' },
+  { short: /^mca$/, full: /^masters? (of|in) computer applications?$/, level: 'master' },
+  { short: /^mba$/, full: /^masters? (of|in) business administration$/, level: 'master' },
+];
+/** Level only ("Bachelor's degree", "Undergraduate"), best first. An option that names a subject is another degree. */
+const LEVELS = {
+  bachelor: [/^bachelors?( s)?( degree)?( or equivalent)?$/, /^(undergraduate|under graduate|ug)( degree)?$/, /^(graduate|graduation)$/],
+  master: [/^masters?( s)?( degree)?( or equivalent)?$/, /^(postgraduate|post graduate|post graduation|pg)( degree)?$/],
+};
+
+/** The option that says the same in other words: "Man" for Male, "Bachelor of Technology" or "Bachelor's degree" for B.Tech. */
+function sameMeaning(options: string[], type: FieldType, value: string): string | undefined {
+  const by = (test: (o: string) => boolean) => unique(options.filter((o) => test(normalize(o))));
+  if (type === 'gender') {
+    const words = GENDER_WORDS.find((w) => w.includes(normalize(value)));
+    return words && by((o) => words.includes(o));
+  }
+  if (type !== 'degree') return undefined;
+  const mine = normalize(value.replace(/\./g, '').replace(/\(.*\)/, ''));
+  const d = DEGREES.find((x) => x.short.test(mine) || x.full.test(mine));
+  if (!d) return undefined;
+  const parts = (o: string) => o.split(/\s*[/,|]\s*|\s+or\s+/).map((x) => normalize(x.replace(/\./g, '')));
+  const own = unique(options.filter((o) => parts(o).some((x) => d.short.test(x) || d.full.test(x))));
+  return own ?? LEVELS[d.level].map((re) => by((o) => re.test(o))).find((x) => x !== undefined);
 }
 
 function fitChoice(type: FieldType, value: string, f: ScannedField): FormatResult {
@@ -251,12 +287,17 @@ function fitChoice(type: FieldType, value: string, f: ScannedField): FormatResul
   if (isCountryType(type)) {
     const hit = matchCountry(options, value);
     if (hit) return { ok: true, value: hit };
+    // "American Indian" and "British Indian Ocean Territory" contain the word, but are something else.
+    if (knownCountry(value)) return { ok: false, reason: `No option matches "${value}"` };
   }
   const values = MULTI_VALUE_TYPES.has(type) ? value.split(/\s*,\s*/) : [value];
   for (const v of values) {
-    const hit = pickOption(options, candidatesFor(type, v), numericFor(type, v));
+    const hit = pickOption(options, candidatesFor(type, v), numericFor(type, v)) ?? sameMeaning(options, type, v);
     if (hit) return { ok: true, value: hit };
   }
+  // A saved answer "India" where the form offers "Indian", or the other way round.
+  const country = isCountryWord(value) ? matchCountry(options, value) : undefined;
+  if (country) return { ok: true, value: country };
   return { ok: false, reason: `No option matches "${value}"` };
 }
 

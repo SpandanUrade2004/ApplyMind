@@ -105,12 +105,12 @@ describe('applyAiResult', () => {
     expect(merged.get('pref')).toMatchObject({ status: 'suggested', value: 'Full time', confidence: 0.6 });
   });
 
-  it('confident option is filled', () => {
+  it('a confident yes/no-style pick is only suggested: the classifier knows no facts about the user', () => {
     const fields = [f('mode', 'Preferred way of working', 'radio', { options: ['Remote', 'In office'] })];
     const d = matchByRules(fields, profile);
     const p = planAiStep(fields, d, profile)!;
     const o: AiOutput = { fields: [{ fieldId: 'mode', fieldType: 'yes_no_generic', option: 'Remote', confidence: 0.95 }], drafts: [] };
-    expect(applyAiResult(fields, d, p, o, profile, opts)[0]).toMatchObject({ status: 'filled', value: 'Remote' });
+    expect(applyAiResult(fields, d, p, o, profile, opts)[0]).toMatchObject({ status: 'suggested', value: 'Remote' });
   });
 
   it('unknown stays with the user', () => {

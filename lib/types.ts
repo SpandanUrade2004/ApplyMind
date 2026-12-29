@@ -71,6 +71,8 @@ export interface Profile {
     pincode?: string;
     /** Optional: an Indian state implies India. */
     country?: string;
+    /** Without it, citizenship is suggested from the country and marked for a check. */
+    nationality?: string;
     linkedin?: string;
     github?: string;
     portfolio?: string;
@@ -206,6 +208,7 @@ export interface TailoredResume {
 export type PromptTaskId =
   | 'classify_fields'
   | 'draft_open_answers'
+  | 'answer_from_facts'
   | 'fill_form'
   | 'extract_jd'
   | 'rewrite_bullet'

@@ -1,7 +1,10 @@
 // Yes/no questions the profile can answer (section 8.2 step 1): work mode, joining time, CGPA cut-offs and finished
 // degrees. Deterministic, always shown as a suggestion, and silent whenever the question says more than we can check.
+import { sameCountry } from './countries';
 import { countryOf, educationLevel } from './fieldTypes';
 import { placesIn } from './guard';
+import { ageOn } from './infer';
+import { claimId, normTerm, profileTerms } from './validator';
 import type { EducationEntry, Profile } from './types';
 
 /** Month (1–12) after which a degree ending this year counts as completed (Indian courses end by May–July). */
@@ -104,9 +107,71 @@ function degree(p: Profile, q: string, now: Date): YesNoAnswer | undefined {
   return courseDone(ug, now) ? yes(`your degree ended in ${ug.endYear}`) : no(`your degree ends in ${ug.endYear}`);
 }
 
+/** "Are you an Indian citizen?", "Are you a citizen of India?", "Do you hold Indian nationality?" and nothing more. */
+function citizen(p: Profile, q: string): YesNoAnswer | undefined {
+  const m =
+    /^\W*(?:are\s*you|do\s*you\s*(?:have|hold))\s*(?:currently\s*)?(?:(?:an?|the)\s+)?(?:(?:citizen|national|citizenship|nationality)\s*(?:of|in)\s*(?:the\s+)?(.+?)|(.+?)\s*(?:citizen|national|citizenship|nationality))\W*$/i.exec(q);
+  const asked = m?.[1] ?? m?.[2];
+  if (!asked) return undefined;
+  const own = p.identity.nationality?.trim();
+  if (own && !/^todo$/i.test(own)) {
+    const same = sameCountry(asked, own);
+    return same === undefined ? undefined : same ? yes(`your profile says ${own}`) : no(`your profile says ${own}`);
+  }
+  // Only the country is known: enough to suggest its own citizenship, not to rule out another one.
+  const country = countryOf(p);
+  return country && sameCountry(asked, country) ? yes(`your country is ${country}`) : undefined;
+}
+
+const listed = (s: string) => s.replace(/[?.!*\s]+$/, '').split(/\s*(?:,|\/|&|\band\b|\bor\b)\s*/i).map((x) => x.replace(/^(the|a|an|any|basic|using|in|with)\s+/i, '').replace(/\s+(programming|languages?|framework|tools?|database)$/i, '').trim()).filter(Boolean);
+/** "Python and SQL" needs both, "Python or R" one of them. */
+const has = (asked: string, known: (x: string) => boolean): boolean => {
+  const all = listed(asked);
+  return all.length > 0 && (/\bor\b|\//i.test(asked) && !/\band\b/i.test(asked) ? all.some(known) : all.every(known));
+};
+
+/** "Do you speak Hindi?", "Are you fluent in English?" Not on the list is no proof of "No". */
+function speaks(p: Profile, q: string): YesNoAnswer | undefined {
+  const m = /^\W*(?:(?:do|can)\s*you\s*(?:fluently\s*)?(?:speak|read|write|understand|know|converse\s*in)|are\s*you\s*(?:fluent|proficient|comfortable)\s*(?:in|with|speaking))\s+(.+)$/i.exec(q);
+  const mine = (p.languages ?? []).map((l) => normTerm(l.replace(/[(:–-].*$/, '')));
+  return m && has(m[1]!.replace(/\s+fluently/i, ''), (x) => mine.includes(normTerm(x))) ? yes('it is among your languages') : undefined;
+}
+
+/** "Do you have experience with Python?" for skills the profile names, and nothing more (no years, no "production"). */
+function knowsSkill(p: Profile, q: string): YesNoAnswer | undefined {
+  const m =
+    /^\W*(?:do\s*you\s*have\s*(?:(?:any|some|prior|previous|hands-?\s?on|working|practical|basic|good)\s+)*(?:experience|knowledge|exposure|familiarity|understanding)\s*(?:with|in|of|on|using|to)|do\s*you\s*know(?:\s*how\s*to\s*use)?|are\s*you\s*(?:familiar|proficient|comfortable|experienced|skilled)\s*(?:with|in|using)|have\s*you\s*(?:ever\s*)?(?:worked\s*with|used))\s+(.+)$/i.exec(q);
+  if (!m) return undefined;
+  const mine = new Set(profileTerms(p).map((t) => claimId(t.said)));
+  return has(m[1]!, (x) => mine.has(claimId(x))) ? yes('it is in your profile') : undefined;
+}
+
+/** "Are you 18 years or older?" */
+function oldEnough(p: Profile, q: string, now: Date): YesNoAnswer | undefined {
+  const m = /^\W*are\s*you\s*(at\s*least|above|over|older\s*than)?\s*(?:the\s*age\s*of\s*)?(\d{2})\+?\s*(?:years?)?\s*(?:of\s*age|old)?\s*(or\s*(?:above|over|older|more))?\W*$/i.exec(q);
+  const age = ageOn(p.identity.dob, now);
+  if (!m || age === undefined || (!m[1] && !m[3])) return undefined;
+  const limit = Number(m[2]);
+  // "Over 18" is used for "18 or older" on most forms; on the birthday itself the user decides.
+  if (age === limit && /above|over|older/i.test(m[1] ?? '') && !m[3]) return undefined;
+  return age >= limit ? yes('from your date of birth') : no('from your date of birth');
+}
+
+/** "Are you currently a student?", "Are you a fresher?" */
+function stage(p: Profile, q: string, now: Date): YesNoAnswer | undefined {
+  const top = p.education.find((e) => e.level === 'pg') ?? p.education.find((e) => e.level === 'ug');
+  if (top && /^\W*are\s*you\s*(currently\s*|presently\s*|still\s*)?(an?\s*)?((college|university|full-?\s?time)\s*)?(student|studying|enrolled\s*in\s*(an?\s*)?(college|university|degree(\s*program(me)?)?))\W*$/i.test(q)) {
+    return courseDone(top, now) ? no(`your degree ended in ${top.endYear}`) : yes(`your degree ends in ${top.endYear}`);
+  }
+  if (/^\W*are\s*you\s*(currently\s*)?a\s*fresher\W*$/i.test(q)) {
+    return p.screeningDefaults.totalExperienceMonths === 0 ? yes('your profile has no full-time experience') : undefined;
+  }
+  return undefined;
+}
+
 /** The answer the profile gives, or undefined when the question needs the user. */
 export function answerYesNo(label: string, profile: Profile, now: Date = new Date()): YesNoAnswer | undefined {
   const q = label.replace(/\s+/g, ' ').trim();
   if (NEGATED.test(q)) return undefined; // "Do you have any issue working from office?" flips the answer
-  return workMode(profile, q) ?? basedIn(profile, q) ?? joining(profile, q) ?? cutOff(profile, q) ?? degree(profile, q, now);
+  return workMode(profile, q) ?? basedIn(profile, q) ?? citizen(profile, q) ?? speaks(profile, q) ?? knowsSkill(profile, q) ?? oldEnough(profile, q, now) ?? stage(profile, q, now) ?? joining(profile, q) ?? cutOff(profile, q) ?? degree(profile, q, now);
 }

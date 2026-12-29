@@ -1,7 +1,7 @@
 // Value setting, event dispatch, highlights and Revert all (section 8.4). Runs in the content script.
 // Never submits anything: no form.submit(), no clicks on buttons other than the field widgets themselves.
 import { bestSuggestion, clearCombo, comboValue, pickFromList, showsPick, type ListSearch } from './combo';
-import { countrySearches, matchCountry } from './countries';
+import { countrySearches, isCountryWord, matchCountry } from './countries';
 import type { FieldType } from './fieldTypes';
 import { isCountryType } from './formatter';
 import type { FillStatus } from './matcher';
@@ -130,10 +130,10 @@ async function pickAriaOption(h: FieldHandle, text: string): Promise<boolean> {
 
 /** How to find a value in a list: a country by any of its names and codes, everything else by the value itself. */
 function searchFor(h: FieldHandle, value: string, type?: FieldType): ListSearch {
-  const country = isCountryType(type);
+  const country = isCountryType(type) || isCountryWord(value);
   return {
     match: (options) => (options.includes(value) ? value : (country ? matchCountry(options, value) : undefined) ?? bestSuggestion(options, value)),
-    queries: country ? countrySearches(value) : [value],
+    queries: country ? countrySearches(value, type !== 'country' && type !== 'phone_country_code') : [value],
     openFirst: h.combo === 'menu',
     ...(h.suggestions ? { selector: h.suggestions } : {}),
   };
@@ -267,7 +267,7 @@ export class Filler {
         const got = await pickFromList(input, searchFor(h, value, type));
         if (got) {
           // The option itself, or the same country in other words, needs no second look; a place of that name does.
-          const sure = got.option === value || (isCountryType(type) && matchCountry([got.option], value) !== undefined);
+          const sure = got.option === value || ((isCountryType(type) || isCountryWord(value)) && matchCountry([got.option], value) !== undefined);
           if (h.combo === 'menu' && got.option === value) return showsPick(got.shown, value, was) ? { ok: true } : { ok: false, error: `Option "${value}" could not be picked — pick this yourself` };
           return { ok: true, picked: sure ? got.option : got.shown, sure };
         }

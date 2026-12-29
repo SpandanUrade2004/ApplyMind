@@ -1,5 +1,6 @@
 // Field-type taxonomy (section 7). Every form field maps to exactly one type.
 // Identity types are resolved locally and are never sent to an LLM.
+import { countryName, peopleOf } from './countries';
 import { TODO_MARKER } from './constants';
 import { placesIn } from './guard';
 import type { AnswerType, EducationEntry, FieldKind, Profile, ScannedField } from './types';
@@ -18,6 +19,7 @@ export const IDENTITY_FIELD_TYPES = [
   'state',
   'pincode',
   'country',
+  'citizenship',
   'phone_country_code',
   'current_location',
   'linkedin',
@@ -141,6 +143,14 @@ const INDIAN_STATES =
 /** The profile's country, or India when its state is an Indian one. */
 export function countryOf(p: Profile): string | undefined {
   return v(p.identity.country) ?? (INDIAN_STATES.test(p.identity.state.trim()) ? 'India' : undefined);
+}
+
+/** What the profile says, else what its country implies (the matcher marks that for a check). "Nationality" wants "Indian", "Country of citizenship" wants "India". */
+function citizenshipOf(p: Profile, f: FieldContext): string | undefined {
+  const own = v(p.identity.nationality) ?? countryOf(p);
+  if (!own) return undefined;
+  const country = countryName(own) ?? own;
+  return /\bcountry\b/i.test(f.label) ? country : (peopleOf(own) ?? own);
 }
 
 function dialCode(p: Profile): string | undefined {
@@ -327,6 +337,14 @@ const SPECS: FieldTypeSpec[] = [
       /\bcountry\s*(where|in\s*which)\s*you\s*(currently\s*)?(live|reside)/i,
     ],
     fromProfile: countryOf,
+  }),
+  spec({
+    type: 'citizenship',
+    answerType: 'fixed',
+    labelPatterns: [/\b(citizenship|nationality)\b/i, /\bcountry\b.*\bcitizen\b/i],
+    // A second one, a number or a proof is another question; "Do you hold … citizenship?" is a yes or no (lib/yesNo.ts).
+    exclude: [/\b(dual|second(ary)?|other|another|additional|previous|former|multiple|proof|number|no\.|certificate|document|act|since|date|year)\b/i, /^\W*(do|does|are|is|have|has|will|can|did)\b/i],
+    fromProfile: citizenshipOf,
   }),
   spec({
     type: 'phone_country_code',
@@ -722,6 +740,7 @@ export const CLASSIFY_ORDER: FieldType[] = [
   'gender',
   'pincode',
   'phone_country_code',
+  'citizenship',
   'country',
   'first_name',
   'last_name',
@@ -789,7 +808,7 @@ export function normalizeLabel(label: string): string {
  * Work-permit and legal questions often name a profile field in passing ("…a visa to remain in your current location?",
  * "…agreements with your current employer?"). Only the user can answer them, so no profile rule applies.
  */
-const LEGAL_QUESTION =
+export const LEGAL_QUESTION =
   /\b(sponsor(ship|ed|ing)?|visas?|work\s*(permit|authori[sz]ation)|(legally\s*)?(authori[sz]ed|eligible|entitled)\s*to\s*work|right\s*to\s*work|non-?\s?compete|(employment|post-?\s?employment)\s*(agreements?|restrictions?))\b/i;
 
 /** Someone else's details: a referee's phone number is not the user's. */

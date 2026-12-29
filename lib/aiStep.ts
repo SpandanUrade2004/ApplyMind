@@ -7,10 +7,12 @@ import { formatValue } from './formatter';
 import { countDecisions, type FillDecision } from './matcher';
 import { PROVIDER_LABELS } from './constants';
 import type { ClassifyFieldsInput, ClassifyFieldsOutput } from './prompts/classify_fields';
+import type { AnswerFromFactsInput, AnswerFromFactsOutput } from './prompts/answer_from_facts';
 import type { DraftOpenAnswersInput, DraftOpenAnswersOutput } from './prompts/draft_open_answers';
 import type { TaskResult } from './llm';
 import type { Profile, ScannedField, Settings } from './types';
-import { factsForQuestion, type DraftContext } from './draftFacts';
+import { answerableFromFacts, isPersonal } from './infer';
+import { factsForAnswers, factsForQuestion, type DraftContext } from './draftFacts';
 import { profileTerms } from './validator';
 
 const CHOICE_KINDS = new Set(['select', 'radio', 'combobox']);
@@ -25,6 +27,8 @@ export interface AiPlan {
   classify?: ClassifyFieldsInput;
   /** One request per question: `draftInputFor` adds the facts that fit it. */
   drafts?: { questions: DraftQuestion[]; context: DraftContext };
+  /** Short and multiple-choice questions the AI may answer from the profile's facts. */
+  answers?: AnswerFromFactsInput;
   classifyIds: Set<string>;
   draftIds: Set<string>;
 }
@@ -35,6 +39,7 @@ export interface AiOutput {
   role?: string;
   fields: ClassifyFieldsOutput['fields'];
   drafts: DraftOpenAnswersOutput['drafts'];
+  answers?: AnswerFromFactsOutput['answers'];
 }
 
 function isOpen(type: FieldType | undefined): boolean {
@@ -67,6 +72,8 @@ export function knownOpenQuestions(fields: ScannedField[], decisions: FillDecisi
 }
 
 const AI_MAX_OPTIONS = 60;
+/** What the facts may answer. Not salary, dates, places, relocation or "how did you hear": those are the user's to say. */
+const FACT_TYPES: ReadonlySet<FieldType> = new Set(['unknown', 'yes_no_generic', 'skills', 'languages', 'degree', 'branch', 'total_experience', 'current_company', 'current_title', 'work_mode']);
 
 /** Which fields go to the AI requests. Returns undefined when nothing needs them. */
 export function planAiStep(
@@ -107,7 +114,21 @@ export function planAiStep(
     }
   }
   if (!classify.length && !questions.length) return undefined;
+  const drafted = new Set(questions.map((q) => q.fieldId));
+  const short = classify.filter((c) => !drafted.has(c.fieldId) && answerableFromFacts(c) && (CHOICE_KINDS.has(c.kind) ? !!c.options?.length : c.kind === 'text'));
   return {
+    ...(short.length
+      ? {
+          answers: {
+            questions: short.map(({ fieldId, label, helperText, options }) => {
+              const max = byId.get(fieldId)?.maxLength;
+              return { fieldId, label, ...(helperText ? { helperText } : {}), ...(options ? { options } : {}), ...(max ? { maxLength: max } : {}) };
+            }),
+            facts: factsForAnswers(profile, short.map((c) => c.label)),
+            backed: profileTerms(profile).map((t) => t.said),
+          },
+        }
+      : {}),
     ...(classify.length ? { classify: { fields: classify, allowedTypes: LLM_CLASSIFIABLE_FIELD_TYPES } } : {}),
     // No open questions → no drafts request at all.
     ...(questions.length ? { drafts: { questions, context: { ...(jdSummary ? { jdSummary } : {}), ...(track ? { track } : {}) } } } : {}),
@@ -144,6 +165,24 @@ export function applyAiResult(
   const classified = new Map(out.fields.filter((c) => plan.classifyIds.has(c.fieldId)).map((c) => [c.fieldId, c]));
   const drafts = new Map(out.drafts.filter((d) => plan.draftIds.has(d.fieldId)).map((d) => [d.fieldId, d]));
 
+  const answers = new Map((out.answers ?? []).filter((a) => a.answer?.trim()).map((a) => [a.fieldId, a]));
+
+  /** Types the profile has no field for, or whose value did not fit the form: the facts may still settle them. */
+  const fromFacts = (d: FillDecision, type: FieldType | undefined): FillDecision | undefined => {
+    const a = answers.get(d.fieldId);
+    if (!a || (type && !FACT_TYPES.has(type))) return undefined;
+    return {
+      ...d,
+      ...(type ? { fieldType: type } : {}),
+      status: 'suggested',
+      value: opts.restore(a.answer!.trim()),
+      source: 'ai',
+      confidence: a.confidence,
+      ...(a.fact ? { usedFacts: [opts.restore(a.fact)] } : {}),
+      note: `AI ${pct(a.confidence)}, because your profile says “${opts.restore(a.fact ?? '')}”. Check it`,
+    };
+  };
+
   const pending = (id: string) => !!opts.pendingDrafts?.has(id) && plan.draftIds.has(id);
   const waiting = (id: string, note: string) => {
     if (pending(id)) return 'Drafting an answer…';
@@ -157,7 +196,8 @@ export function applyAiResult(
       return { ...d, note: 'Drafting an answer…' };
     }
     if (f && opts.refusedDrafts?.has(d.fieldId) && !classified.has(d.fieldId)) return { ...d, note: waiting(d.fieldId, '') };
-    if (!f || (!classified.has(d.fieldId) && !drafts.has(d.fieldId))) return d;
+    if (f && !classified.has(d.fieldId) && !drafts.has(d.fieldId)) return fromFacts(d, d.fieldType) ?? d;
+    if (!f) return d;
     const c = classified.get(d.fieldId);
     const type = (c?.fieldType as FieldType | undefined) ?? d.fieldType;
     const draft = drafts.get(d.fieldId);
@@ -185,7 +225,8 @@ export function applyAiResult(
     }
     if (type === 'unknown') {
       return (
-        useDraft() ?? {
+        useDraft() ??
+        fromFacts(d, 'unknown') ?? {
           ...d,
           fieldType: 'unknown',
           confidence: c.confidence,
@@ -210,11 +251,15 @@ export function applyAiResult(
         };
       }
     }
-    if (c.option != null && CHOICE_KINDS.has(f.kind) && (f.options ?? []).includes(c.option)) {
+    const reasoned = fromFacts(d, type);
+    if (reasoned) return reasoned;
+    // …and it is no guess at all for health, legal or other personal questions: those stay with the user.
+    if (c.option != null && !(type === 'yes_no_generic' && isPersonal(f)) && CHOICE_KINDS.has(f.kind) && (f.options ?? []).includes(c.option)) {
       return {
         ...d,
         fieldType: type,
-        status: confident ? 'filled' : 'suggested',
+        // The classifier sees no facts about the user, so its yes or no is only a guess at what most people pick.
+        status: confident && type !== 'yes_no_generic' ? 'filled' : 'suggested',
         value: c.option,
         source: 'ai',
         confidence: c.confidence,
@@ -239,6 +284,8 @@ export function busyMessage(settings: Pick<Settings, 'provider'>, decisions: Fil
 
 export interface AiRunners {
   classify: (input: ClassifyFieldsInput) => Promise<TaskResult<ClassifyFieldsOutput>>;
+  /** Short questions in one request; a failure only leaves them to the user. */
+  answer?: (input: AnswerFromFactsInput) => Promise<TaskResult<AnswerFromFactsOutput>>;
   /** Drafts ONE question (`input.questions` has one entry). Real field ids in and out. */
   draft: (input: DraftOpenAnswersInput) => Promise<TaskResult<DraftOpenAnswersOutput>>;
 }
@@ -316,7 +363,10 @@ export async function runAiStep(
       .then((res) => [q.fieldId, res] as const),
   );
 
-  const classifyRes = plan.classify ? await withShortIds(fields, runners.classify)(plan.classify) : undefined;
+  const ids = shortIds(fields);
+  const answering = plan.answers && runners.answer ? runners.answer({ ...plan.answers, questions: ids.short(plan.answers.questions) }).catch(() => undefined) : undefined;
+  const [classifyRes, answerRes] = await Promise.all([plan.classify ? withShortIds(ids, runners.classify)(plan.classify) : undefined, answering]);
+  const answers = answerRes?.ok ? ids.real(answerRes.output.answers) : [];
   const classified = classifyRes?.ok ? classifyRes.output.fields : [];
   const notes: string[] = [];
   if (classifyRes && !classifyRes.ok) notes.push(classifyRes.reason === 'busy' ? busyMessage(settings, decisions) : classifyRes.error);
@@ -326,7 +376,7 @@ export async function runAiStep(
     const company = ok.find((o) => o.company)?.company || undefined;
     const role = ok.find((o) => o.role)?.role || undefined;
     const pendingDrafts = new Set(questions.map((q) => q.fieldId).filter((id) => !results.has(id)));
-    const merged = applyAiResult(fields, decisions, plan, { fields: classified, drafts: ok.flatMap((o) => o.drafts), company, role }, profile, {
+    const merged = applyAiResult(fields, decisions, plan, { fields: classified, drafts: ok.flatMap((o) => o.drafts), answers, company, role }, profile, {
       threshold,
       restore,
       pendingDrafts,
@@ -361,11 +411,16 @@ export async function runAiStep(
  * The classifier sees f1, f2… instead of page ids: long ids such as "top|#edu-desc-e3799e70-…" are easily
  * mistyped or skipped by a model. Real ids are put back in the answer. (Drafts use their own short id.)
  */
-function withShortIds(fields: ScannedField[], classify: AiRunners['classify']): AiRunners['classify'] {
+function shortIds(fields: ScannedField[]) {
   const short = new Map(fields.map((f, i) => [f.fieldId, `f${i + 1}`]));
   const real = new Map([...short].map(([id, s]) => [s, id]));
+  const swap = (map: Map<string, string>) => <T extends { fieldId: string }>(list: T[]) => list.map((x) => ({ ...x, fieldId: map.get(x.fieldId) ?? x.fieldId }));
+  return { short: swap(short), real: swap(real) };
+}
+
+function withShortIds(ids: ReturnType<typeof shortIds>, classify: AiRunners['classify']): AiRunners['classify'] {
   return async (input) => {
-    const res = await classify({ ...input, fields: input.fields.map((x) => ({ ...x, fieldId: short.get(x.fieldId) ?? x.fieldId })) });
-    return res.ok ? { ...res, output: { ...res.output, fields: res.output.fields.map((x) => ({ ...x, fieldId: real.get(x.fieldId) ?? x.fieldId })) } } : res;
+    const res = await classify({ ...input, fields: ids.short(input.fields) });
+    return res.ok ? { ...res, output: { ...res.output, fields: ids.real(res.output.fields) } } : res;
   };
 }

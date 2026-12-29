@@ -41,7 +41,7 @@ import {
 } from '@/lib/messages';
 import type { JobInfo } from '@/lib/jobInfo';
 import { belongsTo, buildApplication, formKey, SESSION_IDLE_MS, startSession, withPage, type ApplySession } from '@/lib/metrics';
-import { classifyFieldsPrompt, extractJdPrompt, parseResumePrompt, rewriteBulletPrompt } from '@/lib/prompts';
+import { answerFromFactsPrompt, classifyFieldsPrompt, extractJdPrompt, parseResumePrompt, rewriteBulletPrompt } from '@/lib/prompts';
 import { keepCopied } from '@/lib/prompts/parse_resume';
 import { identityForRedaction, parseIdentity } from '@/lib/resume';
 import { draftContext, pinApplies, scoreFor, withJd } from '@/lib/jdUse';
@@ -601,6 +601,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     const ctx = { settings, identity: profile.identity };
     const step = await runAiStep(fields, decisions, plan, profile, settings, {
       classify: (input) => keepAlive(() => runTask(classifyFieldsPrompt, input, { ...ctx, timeoutMs: CLASSIFY_TIMEOUT_MS, deps: { breaker } })),
+      answer: (input) => keepAlive(() => runTask(answerFromFactsPrompt, input, { ...ctx, timeoutMs: CLASSIFY_TIMEOUT_MS, deps: { breaker } })),
       draft: (input) => takePrefetched(tabId, input.questions[0]!) ?? startDraft(input, ctx),
     }, makeRedactor(profile.identity).restore);
     notes.push(...step.notes);

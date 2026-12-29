@@ -1,0 +1,8 @@
+[
+  { "id": "stage", "label": "Which of these best describes you?", "options": ["Currently studying", "Recent graduate", "Experienced professional (5+ years)"], "expect": ["Recent graduate"] },
+  { "id": "internship", "label": "Have you completed an internship?", "options": ["Yes", "No"], "expect": ["Yes"] },
+  { "id": "area", "label": "Which area is your background closest to?", "options": ["Marketing", "Data and analytics", "Human resources"], "expect": ["Data and analytics"] },
+  { "id": "unknown-skill", "label": "Have you worked with Kubernetes?", "options": ["Yes", "No"], "expect": [null] },
+  { "id": "wish", "label": "Would you like to join our newsletter?", "options": ["Yes", "No"], "expect": [null] },
+  { "id": "manager", "label": "Do you have people management experience?", "options": ["Yes", "No"], "expect": [null, "No"] }
+]

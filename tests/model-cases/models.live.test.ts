@@ -8,10 +8,10 @@ import { db } from '@/lib/db';
 import { LLM_CLASSIFIABLE_FIELD_TYPES } from '@/lib/fieldTypes';
 import { isConfigured, runTask, testConnection, type TaskResult } from '@/lib/llm';
 import { parseProfileJson } from '@/lib/profile';
-import { classifyFieldsPrompt, draftOpenAnswersPrompt, extractJdPrompt, rewriteBulletPrompt } from '@/lib/prompts';
+import { answerFromFactsPrompt, classifyFieldsPrompt, draftOpenAnswersPrompt, extractJdPrompt, rewriteBulletPrompt } from '@/lib/prompts';
 import { assertNoPII } from '@/lib/redact';
 import { settingsSchema } from '@/lib/schemas';
-import { classifyCaseSchema, draftCaseSchema, extractJdCaseSchema, rewriteCaseSchema, rewriteInput, scoreExtractJd, scoreRewrite, PASS_RATE, passRate, scoreClassify, scoreDraft, withIdentity, type CaseResult } from './score';
+import { ANSWER_BACKED, ANSWER_FACTS, answerCaseSchema, scoreAnswers, classifyCaseSchema, draftCaseSchema, extractJdCaseSchema, rewriteCaseSchema, rewriteInput, scoreExtractJd, scoreRewrite, PASS_RATE, passRate, scoreClassify, scoreDraft, withIdentity, type CaseResult } from './score';
 
 const load = (f: string) => JSON.parse(readFileSync(`tests/model-cases/${f}.json`, 'utf8')) as unknown;
 const env = process.env;
@@ -79,6 +79,11 @@ describe('model cases (live provider)', () => {
       classifyResults.push(...(res.ok ? scoreClassify(batch, res.output) : batch.map((c) => ({ id: c.id, pass: false, why: res.error }))));
     }
 
+    const answerCases = answerCaseSchema.array().parse(load('answer_from_facts'));
+    const ans = await run('answer_from_facts', () =>
+      runTask(answerFromFactsPrompt, { questions: answerCases.map(({ id, label, options }) => ({ fieldId: id, label, options })), facts: ANSWER_FACTS, backed: ANSWER_BACKED }, ctx));
+    const answerResults: CaseResult[] = ans.ok ? scoreAnswers(answerCases, ans.output) : answerCases.map((c) => ({ id: c.id, pass: false, why: ans.error }));
+
     const draftResults: CaseResult[] = [];
     // Like the app: one request per open question.
     const draftCases = draftCaseSchema.array().parse(load('draft_open_answers')).map((c) => withIdentity(c, identity));
@@ -102,12 +107,13 @@ describe('model cases (live provider)', () => {
     const rewriteResults: CaseResult[] = rw.ok ? scoreRewrite(rewriteCases, rw.output) : rewriteCases.map((c) => ({ id: c.id, pass: false, why: rw.error }));
 
     const logs = await db.requestLog.toArray();
-    const all = [...classifyResults, ...draftResults, ...jdResults, ...rewriteResults];
+    const all = [...classifyResults, ...answerResults, ...draftResults, ...jdResults, ...rewriteResults];
     const line = (name: string, r: CaseResult[]) => `${name.padEnd(20)} ${r.filter((x) => x.pass).length}/${r.length}  ${(passRate(r) * 100).toFixed(0)}%`;
     report(
       [
         `Model cases — ${settings.provider} · ${settings.model}`,
         line('classify_fields', classifyResults),
+        line('answer_from_facts', answerResults),
         line('draft_open_answers', draftResults),
         line('extract_jd', jdResults),
         line('rewrite_bullet', rewriteResults),

@@ -80,6 +80,7 @@ export const identitySchema = z.object({
   state: z.string(),
   pincode: z.string().optional(),
   country: z.string().optional(),
+  nationality: z.string().optional(),
   linkedin: z.string().optional(),
   github: z.string().optional(),
   portfolio: z.string().optional(),
@@ -218,6 +219,7 @@ export const tailoringSchema = z.object({
 export const promptTaskIdSchema = z.enum([
   'classify_fields',
   'draft_open_answers',
+  'answer_from_facts',
   'fill_form',
   'extract_jd',
   'rewrite_bullet',

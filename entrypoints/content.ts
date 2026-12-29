@@ -93,8 +93,9 @@ async function apply(decisions: FillDecision[], byId: Map<string, ScannedField>,
         if (!applied.ok) item = { ...item, status: 'needs_you', source: 'none', note: applied.error ?? 'Could not fill this field' };
       }
       if (wanted !== undefined && h.combo) {
-        const found = await filler.setValue(h, wanted, d.fieldType);
-        if (found.ok) item = { ...item, status: found.picked && !found.sure ? 'suggested' : 'filled', source: 'profile', value: found.picked ?? wanted, note: found.picked && !found.sure ? PICKED : 'From your profile' };
+        const found = await filler.setValue(h, wanted.value, d.fieldType);
+        const check = found.picked && !found.sure ? PICKED : wanted.check;
+        if (found.ok) item = { ...item, status: check ? 'suggested' : 'filled', source: 'profile', value: found.picked ?? wanted.value, note: check ?? 'From your profile' };
         else item = { ...item, note: found.error ?? item.note };
       }
       filler.highlight(h, item.status, tooltipFor(item));

@@ -78,6 +78,7 @@ export const answerTypeLabel = (type: Answer['type']): string => ANSWER_TYPES[ty
 const TASKS: Record<PromptTaskId, string> = {
   classify_fields: 'Sorting questions',
   draft_open_answers: 'Drafting an answer',
+  answer_from_facts: 'Answering from your profile',
   fill_form: 'Filling a form',
   extract_jd: 'Reading a job description',
   rewrite_bullet: 'Rewording resume bullets',

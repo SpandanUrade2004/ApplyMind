@@ -122,3 +122,19 @@ export function factsForQuestion(p: Profile, question: string, ctx: DraftContext
   }
   return [...chosen].sort((a, b) => a - b).map((i) => facts[i]!.text);
 }
+
+/** Facts for one request with several short questions: what fits each of them, the plain screening facts, at most `max` in all. */
+export function factsForAnswers(p: Profile, questions: string[], max = 20, now: Date = new Date()): string[] {
+  const s = p.screeningDefaults;
+  const languages = (p.languages ?? []).filter((l) => !isTodo(l));
+  const plain = [
+    ...(languages.length ? [`Languages: ${languages.join(', ')}`] : []),
+    `Full-time work experience: ${s.totalExperienceMonths ? `${s.totalExperienceMonths} months` : 'none yet'}`,
+    ...(s.workModes.length ? [`Accepts these work modes: ${s.workModes.join(', ')}`] : []),
+  ];
+  const wanted = new Set<string>();
+  const perQuestion = questions.map((q) => factsForQuestion(p, q, {}, now));
+  for (let i = 0; i < MAX_FACTS; i++) for (const list of perQuestion) if (list[i] !== undefined && wanted.size < max - plain.length) wanted.add(list[i]!);
+  // In profile order, so a bullet still follows its job.
+  return [...profileFacts(p, now).filter((f) => wanted.has(f)), ...plain];
+}

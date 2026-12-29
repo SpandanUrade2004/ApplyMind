@@ -1,5 +1,6 @@
 // Model-case suite (section 16): case shapes and scoring. Pure, so the scoring itself is unit-tested offline.
 import { z } from 'zod';
+import type { AnswerFromFactsOutput } from '@/lib/prompts/answer_from_facts';
 import type { ClassifyFieldsOutput } from '@/lib/prompts/classify_fields';
 import type { DraftOpenAnswersOutput } from '@/lib/prompts/draft_open_answers';
 import type { ExtractJdOutput } from '@/lib/prompts/extract_jd';
@@ -19,6 +20,25 @@ export const classifyCaseSchema = z.strictObject({
   expect: z.array(z.string()).min(1),
 });
 export type ClassifyCase = z.infer<typeof classifyCaseSchema>;
+
+export const answerCaseSchema = z.strictObject({
+  id: z.string(),
+  label: z.string(),
+  options: z.array(z.string()),
+  /** Any of these is right; null = the facts do not say. */
+  expect: z.array(z.string().nullable()).min(1),
+});
+export type AnswerCase = z.infer<typeof answerCaseSchema>;
+export const ANSWER_FACTS = ['Completed B.Tech in Computer Science (Data Science) in 2026', 'Skills: Python, SQL, Excel', 'Data Analyst Intern at Acme (2026-01 to 2026-06)', 'Built weekly sales dashboards in Excel', 'Languages: English, Hindi', 'Full-time work experience: none yet'];
+export const ANSWER_BACKED = ['Python', 'SQL', 'Excel'];
+
+/** Entries the app itself would refuse arrive here as missing: the question stays with the user. */
+export function scoreAnswers(cases: AnswerCase[], out: AnswerFromFactsOutput): CaseResult[] {
+  return cases.map((c) => {
+    const got = out.answers.find((a) => a.fieldId === c.id)?.answer ?? null;
+    return c.expect.includes(got) ? { id: c.id, pass: true } : { id: c.id, pass: false, why: `"${c.label}" → ${got}, expected ${c.expect.join(' / ')}` };
+  });
+}
 
 export const draftCaseSchema = z.strictObject({
   id: z.string(),
