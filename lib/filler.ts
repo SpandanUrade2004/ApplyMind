@@ -2,24 +2,22 @@
 // Never submits anything: no form.submit(), no clicks on buttons other than the field widgets themselves.
 import { clearCombo, pickCombo, pickTypeahead } from './combo';
 import type { FillStatus } from './matcher';
+import { MarkLayer, outlineFor, themeBehind } from './pageMarks';
 import { currentValueOf, isAriaOn, type FieldHandle } from './scanner';
+import { FILL_STATUS_ONE } from './labels';
 import { splitChoices } from './utils';
 
-export const STATUS_COLORS: Record<FillStatus, string> = {
-  filled: '#16a34a',
-  suggested: '#eab308',
-  needs_you: '#dc2626',
-  skipped: '',
-};
-
 const STATUS_ATTR = 'data-applymind-status';
+/** Read out after the field's name; the page mark shows the same text on hover and focus. */
+const NOTE_ATTR = 'aria-description';
 
 /** Resolves to false when the site does not let the field go back to how it was. */
 type Restore = () => Promise<void | boolean> | void;
 
 interface Prior {
   restoreValue?: Restore;
-  style: { outline: string; outlineOffset: string; title: string | null };
+  style: { attr: string | null; css: string; outline: string; priority: string; offset: string; offsetPriority: string };
+  note: string | null;
   container: HTMLElement;
   el: HTMLElement;
   label: string;
@@ -123,6 +121,7 @@ async function pickAriaOption(h: FieldHandle, text: string): Promise<boolean> {
 
 export class Filler {
   private priors = new Map<string, Prior>();
+  private readonly marks = new MarkLayer();
 
   get filledCount(): number {
     return this.priors.size;
@@ -135,12 +134,21 @@ export class Filler {
       if (restoreValue && !existing.restoreValue) existing.restoreValue = restoreValue;
       return;
     }
+    const s = h.container.style;
     this.priors.set(h.fieldId, {
       restoreValue,
       container: h.container,
       el: h.el,
       label: h.label ?? '',
-      style: { outline: h.container.style.outline, outlineOffset: h.container.style.outlineOffset, title: h.container.getAttribute('title') },
+      style: {
+        attr: h.container.getAttribute('style'),
+        css: s.cssText,
+        outline: s.getPropertyValue('outline'),
+        priority: s.getPropertyPriority('outline'),
+        offset: s.getPropertyValue('outline-offset'),
+        offsetPriority: s.getPropertyPriority('outline-offset'),
+      },
+      note: h.el.getAttribute(NOTE_ATTR),
     });
   }
 
@@ -228,6 +236,7 @@ export class Filler {
     if (h.kind === 'file') return { ok: false, error: 'File inputs are never filled' };
     this.remember(h, this.snapshot(h));
     const el = h.el;
+    this.marks.quiet = true;
     try {
       if (h.combo) {
         const input = el as HTMLInputElement;
@@ -285,32 +294,50 @@ export class Filler {
       return { ok: true };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
+    } finally {
+      this.marks.quiet = false;
     }
   }
 
-  /** Coloured outline + tooltip with the source (green filled, yellow suggestion, red needs you). */
+  /** A thin outline and a small mark at the corner; `tooltip` (where the value came from) shows on hover or focus. */
   highlight(h: FieldHandle, status: FillStatus, tooltip: string): void {
     if (status === 'skipped') return;
     this.remember(h);
     const c = h.container;
-    c.style.outline = `2px solid ${STATUS_COLORS[status]}`;
-    c.style.outlineOffset = '2px';
-    c.setAttribute('title', `ApplyMind: ${tooltip}`);
+    const theme = themeBehind(c);
+    // Many sites switch outlines off with !important.
+    c.style.setProperty('outline', outlineFor(status, theme), 'important');
+    c.style.setProperty('outline-offset', '2px', 'important');
     c.setAttribute(STATUS_ATTR, status);
+    h.el.setAttribute(NOTE_ATTR, `ApplyMind, ${FILL_STATUS_ONE[status]}${tooltip ? `: ${tooltip}` : ''}`);
+    this.marks.set(h.fieldId, c, status, tooltip, theme, !!h.combo || h.kind === 'combobox' || h.kind === 'select' || h.kind === 'date');
   }
 
-  private async restore(p: Prior): Promise<boolean> {
+  private async restore(id: string, p: Prior): Promise<boolean> {
     let restored = true;
+    this.marks.quiet = true;
     try {
       restored = (await p.restoreValue?.()) !== false;
     } catch {
       // keep going: one broken widget must not block the rest
+    } finally {
+      this.marks.quiet = false;
     }
-    p.container.style.outline = p.style.outline;
-    p.container.style.outlineOffset = p.style.outlineOffset;
-    if (p.style.title === null) p.container.removeAttribute('title');
-    else p.container.setAttribute('title', p.style.title);
+    const s = p.container.style;
+    s.removeProperty('outline');
+    s.removeProperty('outline-offset');
+    if (p.style.outline) s.setProperty('outline', p.style.outline, p.style.priority);
+    if (p.style.offset) s.setProperty('outline-offset', p.style.offset, p.style.offsetPriority);
+    // Unless the page changed other styles meanwhile, the attribute goes back letter for letter. Reading it first matters:
+    // Chrome writes style changes to the attribute late, and would leave an empty one behind.
+    if (s.cssText === p.style.css && p.container.getAttribute('style') !== p.style.attr) {
+      if (p.style.attr === null) p.container.removeAttribute('style');
+      else p.container.setAttribute('style', p.style.attr);
+    }
+    if (p.note === null) p.el.removeAttribute(NOTE_ATTR);
+    else p.el.setAttribute(NOTE_ATTR, p.note);
     p.container.removeAttribute(STATUS_ATTR);
+    this.marks.delete(id);
     return restored;
   }
 
@@ -318,16 +345,16 @@ export class Filler {
   async revertOne(fieldId: string): Promise<boolean> {
     const p = this.priors.get(fieldId);
     if (!p) return false;
-    await this.restore(p);
+    await this.restore(fieldId, p);
     this.priors.delete(fieldId);
     return true;
   }
 
   /** Restores every field and outline touched since the last revert. `stuck`: questions whose site kept the value. */
   async revertAll(): Promise<{ reverted: number; stuck: string[] }> {
-    const entries = [...this.priors.values()].reverse();
+    const entries = [...this.priors].reverse();
     const stuck: string[] = [];
-    for (const p of entries) if (!(await this.restore(p))) stuck.push(p.label);
+    for (const [id, p] of entries) if (!(await this.restore(id, p))) stuck.push(p.label);
     this.priors.clear();
     return { reverted: entries.length - stuck.length, stuck };
   }

@@ -37,7 +37,7 @@ for (const [site, url] of Object.entries(SITE_URLS)) {
       expect(reverted.reverted).toBeGreaterThan(synthetic ? 0 : -1);
       expect(reverted.stuck).toEqual(site === 'greenhouse' ? ['Country'] : []);
       expect(await formState(page)).toEqual(before);
-      await expect(page.locator('[data-applymind-status]')).toHaveCount(0);
+      await expect(page.locator('[data-applymind-status], #applymind-marks, [aria-description^="ApplyMind"]')).toHaveCount(0);
       expect(await page.evaluate(() => (window as unknown as { __submitted?: boolean }).__submitted ?? false)).toBe(false);
     });
   }
@@ -72,7 +72,7 @@ const syntheticChecks: Record<string, (page: Page) => Promise<void>> = {
     await expect(chosen('q_visa')).toHaveCount(0);
     await expect(page.locator('.select__control:has(#q_visa)')).toHaveAttribute('data-applymind-status', 'needs_you');
     await expect(page.locator('[role="listbox"]')).toHaveCount(0);
-    await expect(page.locator('#resume')).toHaveAttribute('title', /Upload your resume/);
+    await expect(page.locator('#resume')).toHaveAttribute('aria-description', /needs you: Upload your resume/);
   },
   ashby: async (page) => {
     await expect(page.locator('#_systemfield_name')).toHaveValue('Asha Example');

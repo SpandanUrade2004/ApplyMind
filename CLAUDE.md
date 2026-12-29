@@ -358,7 +358,7 @@ Before filling, fit each value to its control:
 - Radio/checkbox: `click()` only if the state differs.
 - Custom comboboxes: open → type → pick option via adapter.
 - File inputs: never fill automatically; highlight and tell the user which resume version to upload.
-- Visual state: green outline = filled from profile/bank, yellow = suggestion/low confidence, red = needs you. Tooltip shows source ("profile", "answer bank 0.91", "AI 0.84").
+- Visual state (v2.0): a thin outline and a small mark at the field's top right corner: solid green = filled, yellow with a stroke (dashed outline) = check it, hollow red = needs you. Hover or focus shows the source ("From your profile", "answer bank 0.91", "AI 0.84"). Colours follow the light or dark page behind the field.
 - Respect `disabledFields` and per-site disable toggle.
 
 ### 8.5 Edit tracking and learning
@@ -370,7 +370,7 @@ Before filling, fit each value to its control:
 
 ### 8.6 Assist mode (multi-step forms)
 
-A `MutationObserver` on `document.body` (debounced 400 ms) detects newly mounted fields (Naukri recruiter questionnaires that reveal one question at a time, multi-section Google Forms). Show a small floating "Fill" chip next to new fields; clicking it runs the pipeline for just those fields (still batched per click). Respect `settings.assistMode`.
+A `MutationObserver` on `document.body` (debounced 400 ms) detects newly mounted fields (Naukri recruiter questionnaires that reveal one question at a time, multi-section Google Forms). Show a small floating "Fill" chip next to new fields, never on top of the field and reachable with Tab right after it; clicking it runs the pipeline for just those fields (still batched per click). Respect `settings.assistMode`.
 
 ### 8.7 Side panel UX (v2.0)
 
@@ -751,6 +751,10 @@ Record any decision not covered above (date — decision — reason).
 - 2026-12-25 — Review shortcuts (`lib/reviewKeys.ts`) ignore every focused control, so each field starts with the focus on its heading. Uploads and consent boxes are only confirmed in the review ("Done, next"); background refuses to set them.
 - 2026-12-25 — Fill again keeps the marks of fields that still hold what ApplyMind put there; before, they all turned into "left as is".
 - 2026-12-25 — `pdfjs-dist` is reached only through `lib/pdfjs.ts` with dynamic imports: the dashboard's resume import and the side panel's Resume tab, which is not mounted before it is opened.
+- 2026-12-29 — Page marks (`lib/pageMarks.ts`) are drawn in one layer outside `body` (a shadow root), so the form's own content is not touched. On the field itself only the outline, `data-applymind-status` and `aria-description` (the source, for screen readers; it replaces the `title` tooltip) are set, and Revert all puts the `style` attribute back letter for letter. A mark takes the z-index of its field's layer, so sticky headers cover it. Known limit: inside a native modal `<dialog>` only the outline shows.
+- 2026-12-29 — Light or dark marks are chosen per field from the background behind it (on a picture or gradient, from the text colour), with the same colours as the interface (`theme.test.ts` checks they match). Yellow alone is too faint on a light page, so "check it" is a dashed ink outline there.
+- 2026-12-29 — The Assist chip prefers a place where it hides no text (above, right, below, left). Tab goes from an empty new field to the chip once per offer, then on through the form; Escape dismisses it. It still ignores clicks made by page scripts.
+- 2026-12-29 — Popup: one main button that is always the next step (add profile, turn on for this site, Fill this form, Review N fields, or the "Ready to submit" text), with Fill again, Revert all, side panel and dashboard as plain rows below.
 - 2026-12-13 — Draft facts describe the degree by date: a course whose end year has passed, or ends this year and it is July or later, is "Completed <degree> in <year>" (certificate pending does not matter); otherwise "<degree> student, graduating in <year>".
 - 2026-12-13 — A draft the AI wrote is used (yellow) whenever the question is open or the AI could not classify it; it is dropped only when the AI names a known type with no profile value (salary, how you heard…), because only the user knows those. `usedFacts` are compared ignoring case, spacing and trailing punctuation so formatting slips do not throw away the whole answer.
 - 2026-12-13 — Failed AI calls log the provider's raw error (name, HTTP status, message, body; never the key) next to the plain-words message, and a timeout is only reported when our own 30 s timer fired.
@@ -797,5 +801,6 @@ Claude Code: tick items as they are completed and note anything left over.
   - Phase 1 (foundation) — code done 2026-12-25 (typecheck clean, 565 unit tests, 19 e2e tests; the 2 opt-in embedding tests were not run). Done: colour tokens with dark mode and a switch in Settings, Anek Latin, rebuilt and new shared controls, form strip and status marks, plain names, new icon and wordmark; every page moved onto them.
   - Phase 2 (side panel) — code done 2026-12-25 (typecheck clean, 604 unit tests, 25 e2e tests including the real local embeddings). Done: Fill / Job / Resume tabs, one main button, review one by one with shortcuts and the form's own options, live strip while filling, new drafts, score breakdown, live PDF preview, clear states, stricter honesty check, fresh JD, fallback without the matching model.
   - Built but not used on a screen yet: drawer (Phase 4).
-  - Model cases (2026-12-25, draft_open_answers v1.6.0, rewrite_bullet v1.3.0): openai/gpt-oss-120b on Groq 48/50 (96%), no identity value in any prompt. Both misses were rewrites over the length limit, which the app refuses. rewrite_bullet v1.3.1 shortens the "assisted" rule (the honesty check enforces it) and puts the length limit last; it still needs a run.
-  - Waiting on the user: a try on real forms.
+  - Model cases (2026-12-25, draft_open_answers v1.6.0, rewrite_bullet v1.3.0): openai/gpt-oss-120b on Groq 48/50 (96%), no identity value in any prompt. Both misses were rewrites over the length limit, which the app refuses. rewrite_bullet v1.3.1 shortens the "assisted" rule (the honesty check enforces it) and puts the length limit last; Run with it: 49/50 (98%), rewrite_bullet 4/4, no identity value in any prompt; the one miss ("Can you start right away?") is answered by a rule in the app before the AI is asked.
+  - Phase 3 (popup and job page) — code done 2026-12-29 (typecheck clean, 617 unit tests, 29 e2e tests including the real local embeddings; the similarity probe was not run). Done: popup with strip, one main button and what is missing; thin outlines with corner marks and the source on hover or focus, on light and dark pages; chip in the same style, in the Tab order; Revert all leaves the page's HTML exactly as it was.
+  - Waiting on the user: a try on real forms (Phases 2 and 3).

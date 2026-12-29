@@ -6,7 +6,7 @@ import { StatusMark } from '@/components/StatusMark';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
 import { Loading } from '@/components/ui/feedback';
-import { fieldTypeLabel } from '@/lib/labels';
+import { fieldTypeLabel, sourceLabel } from '@/lib/labels';
 import { isWritten } from '@/lib/matcher';
 import type { EditResult, FillReportItem } from '@/lib/messages';
 import type { DraftChange } from '@/lib/prompts/draft_open_answers';
@@ -22,16 +22,9 @@ export interface FieldActions {
   show: (fieldId: string) => Promise<string | undefined>;
 }
 
-function sourceText(item: FillReportItem): string {
-  if (/^(AI|answer bank|from your profile)/i.test(item.note ?? '')) return ''; // the note says it already
-  const conf = item.confidence !== undefined ? ` ${item.confidence.toFixed(2)}` : '';
-  const name = { ai: 'AI', bank: 'answer bank', profile: 'profile', none: '' }[item.source];
-  return name && `${name}${conf}`;
-}
-
 /** What the field is, where the value came from, and why it needs a look. */
 export const detailsOf = (item: FillReportItem) =>
-  [item.fieldType ? fieldTypeLabel(item.fieldType) : '', sourceText(item), item.note].filter(Boolean).join(' · ');
+  [item.fieldType ? fieldTypeLabel(item.fieldType) : '', sourceLabel(item), item.note].filter(Boolean).join(' · ');
 
 interface Props extends FieldActions {
   item: FillReportItem;

@@ -1,108 +1,245 @@
-import { useEffect, useState } from 'react';
+// Popup: the form at a glance, one main button that is always the next step, and what is missing with a link to it.
+import { useEffect, useState, type ReactNode } from 'react';
 import { browser } from 'wxt/browser';
-import { LayoutDashboard, Loader2, PanelRight, RotateCcw, Wand2 } from 'lucide-react';
+import { CheckCircle2, LayoutDashboard, ListChecks, Loader2, PanelRight, RotateCcw, Wand2 } from 'lucide-react';
 import { FormStrip } from '@/components/FormStrip';
 import { Button } from '@/components/ui/button';
-import { Tooltip } from '@/components/ui/popover';
+import { Alert } from '@/components/ui/card';
 import { Wordmark } from '@/components/Wordmark';
-import { KEY_OPTIONAL_PROVIDERS, PROVIDER_LABELS } from '@/lib/constants';
-import { summarizeCounts as summary } from '@/lib/matcher';
-import { fillStateKey, revertMessage, sendMessage, type TabFillState } from '@/lib/messages';
-import { getSettings } from '@/lib/settings';
+import { getProfile } from '@/lib/db';
+import { summarizeCounts } from '@/lib/matcher';
+import { AI_OFF_NOTE, fillStateKey, progressKey, revertMessage, sendMessage, stageKey, type ProgressMark, type TabFillState } from '@/lib/messages';
+import { aiReady, getSettings, toggleSite } from '@/lib/settings';
+import { siteKey } from '@/lib/sites';
 import type { Settings } from '@/lib/types';
 
-export default function App() {
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+interface Tab {
+  id: number;
+  url: string;
+  windowId: number;
+}
 
+export default function App() {
+  const [tab, setTab] = useState<Tab | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [hasProfile, setHasProfile] = useState(false);
+  const [ready, setReady] = useState(false);
   const [state, setState] = useState<TabFillState | null>(null);
+  const [marks, setMarks] = useState<ProgressMark[]>([]);
+  /** Set while a fill runs, also one started elsewhere (side panel, shortcut). */
+  const [stage, setStage] = useState('');
+  const [filling, setFilling] = useState(false);
+  const [message, setMessage] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    void getSettings().then(setSettings);
-    void loadState();
+    void (async () => {
+      const [[t], s, profile] = await Promise.all([browser.tabs.query({ active: true, currentWindow: true }), getSettings(), getProfile()]);
+      setSettings(s);
+      setHasProfile(!!profile);
+      if (t?.id !== undefined) {
+        const keys = [fillStateKey(t.id), stageKey(t.id), progressKey(t.id)] as const;
+        const now = await browser.storage.session.get([...keys]);
+        setState((now[keys[0]] as TabFillState | undefined) ?? null);
+        setStage((now[keys[1]] as string | undefined) ?? '');
+        setMarks((now[keys[2]] as ProgressMark[] | undefined) ?? []);
+        setTab({ id: t.id, url: t.url ?? '', windowId: t.windowId });
+      }
+      setReady(true);
+    })();
   }, []);
 
-  /** The last fill on this tab, for the strip. */
-  async function loadState() {
-    const id = await activeTabId();
-    if (id === undefined) return;
-    const key = fillStateKey(id);
-    setState(((await browser.storage.session.get(key))[key] as TabFillState | undefined) ?? null);
-  }
+  const tabId = tab?.id;
+  useEffect(() => {
+    if (tabId === undefined) return;
+    const onChanged = (changes: Record<string, { newValue?: unknown }>, area: string) => {
+      if (area !== 'session') return;
+      const filled = changes[fillStateKey(tabId)];
+      if (filled) setState((filled.newValue as TabFillState | undefined) ?? null);
+      const step = changes[stageKey(tabId)];
+      if (step) setStage((step.newValue as string | undefined) ?? '');
+      const strip = changes[progressKey(tabId)];
+      if (strip) setMarks((strip.newValue as ProgressMark[] | undefined) ?? []);
+    };
+    browser.storage.onChanged.addListener(onChanged);
+    return () => browser.storage.onChanged.removeListener(onChanged);
+  }, [tabId]);
 
-  async function activeTabId(): Promise<number | undefined> {
-    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-    return tab?.id;
-  }
+  const fail = (e: unknown) => setMessage({ kind: 'error', text: e instanceof Error ? e.message : String(e) });
 
   async function fill() {
-    setBusy(true);
-    setStatus({ kind: 'ok', text: 'Filling…' });
+    if (!tab || busy) return;
+    setFilling(true);
+    setMessage(null);
+    setMarks([]);
+    setStage('Scanning the form…');
     try {
-      const res = await sendMessage('fillTab', { tabId: await activeTabId() });
-      setStatus(res.ok ? { kind: 'ok', text: res.aiNote ?? summary(res.counts) } : { kind: 'error', text: res.error });
-      await loadState();
+      const res = await sendMessage('fillTab', { tabId: tab.id });
+      if (!res.ok) fail(res.error);
     } catch (e) {
-      setStatus({ kind: 'error', text: (e as Error).message });
+      fail(e);
     } finally {
-      setBusy(false);
+      setFilling(false);
+      setStage('');
     }
   }
 
   async function revert() {
-    const res = await sendMessage('revertTab', { tabId: await activeTabId() });
-    setStatus(res.ok ? { kind: 'ok', text: revertMessage(res) } : { kind: 'error', text: res.error });
-    if (res.ok) setState(null);
-  }
-
-  async function openSidePanel() {
+    if (!tab) return;
     try {
-      const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-      if (tab?.windowId === undefined) throw new Error('No active window');
-      await browser.sidePanel.open({ windowId: tab.windowId });
-      window.close();
+      const res = await sendMessage('revertTab', { tabId: tab.id });
+      if (res.ok) setMessage({ kind: 'info', text: revertMessage(res) });
+      else fail(res.error);
     } catch (e) {
-      setStatus({ kind: 'error', text: `Could not open the side panel: ${(e as Error).message}` });
+      fail(e);
     }
   }
 
-  async function openDashboard() {
-    await browser.tabs.create({ url: browser.runtime.getURL('/dashboard.html') });
+  async function openSidePanel() {
+    if (!tab) return;
+    try {
+      await browser.sidePanel.open({ windowId: tab.windowId }); // must come straight from the click
+      window.close();
+    } catch (e) {
+      fail(`Could not open the side panel: ${(e as Error).message}`);
+    }
+  }
+
+  async function openDashboard(page = '') {
+    await browser.tabs.create({ url: `${browser.runtime.getURL('/dashboard.html')}${page ? `#/${page}` : ''}` });
     window.close();
   }
 
-  const configured = settings && settings.model.trim() && (settings.apiKey.trim() || KEY_OPTIONAL_PROVIDERS.has(settings.provider));
+  const busy = filling || stage !== '';
+  const fillable = /^https?:/.test(tab?.url ?? '');
+  const site = siteKey(tab?.url ?? '');
+  const siteOff = !!settings && (settings.disabledFields[site] ?? []).includes('*');
+  const items = state?.items ?? [];
+  const open = (state?.counts.needsYou ?? 0) + (state?.counts.suggested ?? 0);
+  const strip = busy && marks.length ? marks : items.map((i) => ({ id: i.fieldId, label: i.label, status: i.status }));
+  const note = state?.aiNote?.replace(AI_OFF_NOTE, '').trim();
+  const usable = fillable && hasProfile && !siteOff;
+
+  const next = (): ReactNode => {
+    if (!hasProfile) {
+      return (
+        <Missing text="Add your profile first. Forms are filled from it.">
+          <Button onClick={() => void openDashboard('profile')}>Add your profile</Button>
+        </Missing>
+      );
+    }
+    if (!fillable) return <Missing text="Go to the page with the application form, then open this again." />;
+    if (siteOff) {
+      return (
+        <Missing text={`ApplyMind is turned off on ${site}.`}>
+          <Button onClick={() => void toggleSite(site).then(setSettings)}>Turn on for this site</Button>
+        </Missing>
+      );
+    }
+    if (busy) {
+      return (
+        <Button disabled>
+          <Loader2 className="animate-spin" /> Filling…
+        </Button>
+      );
+    }
+    if (state && !items.length) {
+      return (
+        <Missing text="No form found on this page. Some sites show it only after you press Apply or sign in.">
+          <Button onClick={() => void fill()}>Look again</Button>
+        </Missing>
+      );
+    }
+    if (!state) {
+      return (
+        <Button onClick={() => void fill()}>
+          <Wand2 /> Fill this form
+        </Button>
+      );
+    }
+    if (open) {
+      return (
+        <Button onClick={() => void openSidePanel()}>
+          <ListChecks /> Review {open} field{open === 1 ? '' : 's'}
+        </Button>
+      );
+    }
+    return (
+      <p className="flex items-center gap-2 border-y py-3 font-medium text-filled">
+        <CheckCircle2 className="size-4 shrink-0" /> Ready to submit on the page
+      </p>
+    );
+  };
 
   return (
-    <div className="flex w-72 flex-col gap-3 p-4">
-      <div>
-        <Wordmark />
-        <p className="mt-1.5 text-xs text-muted-foreground">
-          {configured
-            ? `AI: ${PROVIDER_LABELS[settings.provider]} · ${settings.model}`
-            : 'AI not set up yet. Open the dashboard → Settings.'}
-        </p>
-      </div>
-      {state?.items.length ? <FormStrip fields={state.items.map((i) => ({ id: i.fieldId, label: i.label, status: i.status }))} /> : null}
-      <div className="flex gap-2">
-        <Button className="flex-1" onClick={() => void fill()} disabled={busy}>
-          {busy ? <Loader2 className="animate-spin" /> : <Wand2 />} Fill this form
-        </Button>
-        <Tooltip text="Puts every field back as it was">
-          <Button variant="outline" size="icon" onClick={() => void revert()} disabled={busy} aria-label="Revert all">
-            <RotateCcw />
-          </Button>
-        </Tooltip>
-      </div>
-      {status ? <p className={status.kind === 'error' ? 'text-xs text-needs' : 'text-xs'}>{status.text}</p> : null}
-      <Button variant="outline" onClick={() => void openSidePanel()}>
-        <PanelRight /> Open side panel
-      </Button>
-      <Button variant="outline" onClick={() => void openDashboard()}>
-        <LayoutDashboard /> Open dashboard
-      </Button>
+    <div className="flex w-80 flex-col gap-3 p-4">
+      <Wordmark />
+      {ready ? (
+        <>
+          {usable && strip.length ? (
+            <div className="flex flex-col gap-1.5">
+              <FormStrip fields={strip} />
+              {!busy && state ? <p className="text-xs text-muted-foreground">{summarizeCounts(state.counts)}</p> : null}
+            </div>
+          ) : null}
+          {next()}
+          <p role="status" className={message || busy ? 'text-xs' : 'sr-only'}>
+            {busy ? stage || 'Finishing…' : message ? <span className={message.kind === 'error' ? 'text-needs' : ''}>{message.text}</span> : null}
+          </p>
+          {usable && note && !busy ? <Alert variant="warning" className="px-3 py-2 text-xs">{note}</Alert> : null}
+          {usable && settings && !aiReady(settings) ? (
+            <p className="text-xs text-muted-foreground">
+              AI is not set up, so unknown and written questions are left to you.{' '}
+              <button type="button" className="cursor-pointer text-primary underline underline-offset-2" onClick={() => void openDashboard('settings')}>
+                Set up AI
+              </button>
+            </p>
+          ) : null}
+          <div className="-mx-2 flex flex-col border-t pt-2">
+            {usable && items.length ? (
+              <>
+                <Row onClick={() => void fill()} disabled={busy} icon={<Wand2 />} hint="Boxes that hold a value are left alone">
+                  Fill again
+                </Row>
+                <Row onClick={() => void revert()} disabled={busy} icon={<RotateCcw />} hint="Puts every field back as it was">
+                  Revert all
+                </Row>
+              </>
+            ) : null}
+            <Row onClick={() => void openSidePanel()} disabled={!tab} icon={<PanelRight />}>
+              Open side panel
+            </Row>
+            <Row onClick={() => void openDashboard()} icon={<LayoutDashboard />}>
+              Open dashboard
+            </Row>
+          </div>
+        </>
+      ) : null}
       <p className="text-xs text-muted-foreground">You always click Submit yourself.</p>
     </div>
+  );
+}
+
+function Missing({ text, children }: { text: string; children?: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <p>{text}</p>
+      {children}
+    </div>
+  );
+}
+
+function Row({ icon, hint, children, ...props }: { icon: ReactNode; hint?: string; children: ReactNode; onClick: () => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted focus-visible:-outline-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0"
+    >
+      {icon}
+      <span>
+        {children}
+        {hint ? <span className="block text-xs text-muted-foreground">{hint}</span> : null}
+      </span>
+    </button>
   );
 }

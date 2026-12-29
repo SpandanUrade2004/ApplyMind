@@ -9,12 +9,11 @@ import { Menu } from '@/components/ui/popover';
 import { Tabs } from '@/components/ui/tabs';
 import { Wordmark } from '@/components/Wordmark';
 import { findDuplicate } from '@/lib/applications';
-import { KEY_OPTIONAL_PROVIDERS } from '@/lib/constants';
 import { db, getProfile } from '@/lib/db';
 import { statusLabel } from '@/lib/labels';
 import { summarizeCounts } from '@/lib/matcher';
 import { fillStateKey, progressKey, revertMessage, sendMessage, stageKey, type EditResult, type PinResult, type ProgressMark, type TabFillState } from '@/lib/messages';
-import { getSettings, saveSettings } from '@/lib/settings';
+import { aiReady, getSettings, toggleSite } from '@/lib/settings';
 import { siteKey } from '@/lib/sites';
 import type { Settings } from '@/lib/types';
 import { FillTab, type ReviewState } from './FillTab';
@@ -24,8 +23,6 @@ import type { FieldActions } from './Review';
 
 type TabId = 'fill' | 'job' | 'resume';
 type Notice = { kind: 'error' | 'info'; text: string };
-
-const aiReady = (s: Settings) => !!s.model.trim() && (!!s.apiKey.trim() || KEY_OPTIONAL_PROVIDERS.has(s.provider));
 
 export default function App() {
   const [view, setView] = useState<TabId>('fill');
@@ -163,13 +160,6 @@ export default function App() {
     else if (!res.pinned.analysisError) tell('Job description pinned.');
   }
 
-  async function toggleSite() {
-    const s = await getSettings();
-    const current = new Set(s.disabledFields[site] ?? []);
-    if (!current.delete('*')) current.add('*');
-    await saveSettings({ disabledFields: { ...s.disabledFields, [site]: [...current] } });
-  }
-
   const openDashboard = (page = '') => void browser.tabs.create({ url: `${browser.runtime.getURL('/dashboard.html')}${page ? `#/${page}` : ''}` });
 
   const NO_TAB: EditResult = { ok: false, error: 'Open the job page again first.' };
@@ -216,7 +206,7 @@ export default function App() {
             { label: 'Revert all', hint: 'Puts every field back as it was', icon: <RotateCcw />, onSelect: () => void revert(), disabled: busy || !fillable },
             { label: 'Save answers', hint: 'Also done when you submit', icon: <Save />, onSelect: () => void save(), disabled: busy || !fillable },
             { label: 'Mark as applied', hint: 'Only if submitting did not add it to the Tracker', icon: <ClipboardCheck />, onSelect: () => void markApplied(), disabled: busy || !fillable },
-            { label: siteOff ? 'Turn on for this site' : 'Turn off on this site', icon: <Ban />, onSelect: () => void toggleSite(), disabled: busy || !fillable },
+            { label: siteOff ? 'Turn on for this site' : 'Turn off on this site', icon: <Ban />, onSelect: () => void toggleSite(site), disabled: busy || !fillable },
             { label: 'Dashboard', icon: <LayoutDashboard />, onSelect: () => openDashboard() },
           ]}
         >
@@ -262,7 +252,7 @@ export default function App() {
                 review={review}
                 onReview={setReview}
                 onFill={() => void fill()}
-                onTurnOn={() => void toggleSite()}
+                onTurnOn={() => void toggleSite(site)}
                 onOpenDashboard={openDashboard}
                 onProblem={fail}
                 {...actions}

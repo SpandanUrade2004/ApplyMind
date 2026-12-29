@@ -5,6 +5,7 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createGroq } from '@ai-sdk/groq';
 import { createOpenAI } from '@ai-sdk/openai';
 import { APICallError, generateObject, generateText, NoObjectGeneratedError, type JSONValue, type LanguageModel } from 'ai';
+import { aiReady } from './settings';
 import { LLM_MAX_RETRIES, LLM_TIMEOUT_MS, PROVIDER_LABELS, DEFAULT_CUSTOM_BASE_URL, KEY_OPTIONAL_PROVIDERS } from './constants';
 import { db } from './db';
 import type { TestConnectionResult } from './messages';
@@ -120,9 +121,7 @@ export function modelChain(s: Pick<Settings, 'model' | 'fallbackModel'>): string
   return [...new Set(ids)];
 }
 
-export function isConfigured(s: Settings): boolean {
-  return (KEY_OPTIONAL_PROVIDERS.has(s.provider) || s.apiKey.trim() !== '') && s.model.trim() !== '';
-}
+export const isConfigured = aiReady;
 
 /** Abort signal that fires after `ms`; call `clear()` when the request settles. */
 export function timeoutSignal(ms: number = LLM_TIMEOUT_MS): { signal: AbortSignal; clear: () => void } {

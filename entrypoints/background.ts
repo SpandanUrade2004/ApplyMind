@@ -678,7 +678,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
   fillTab: async ({ tabId }) => {
     const tab = await resolveTab(tabId);
     if (!tab?.id || isRestrictedUrl(tab.url)) return { ok: false, error: 'Open a job application page first.' };
-    if (await isSiteDisabled(tab.url!)) return { ok: false, error: 'ApplyMind is turned off on this site (side panel → Enable on this site).' };
+    if (await isSiteDisabled(tab.url!)) return { ok: false, error: 'ApplyMind is turned off on this site. Turn it on again in the popup or the side panel.' };
     if (!(await getProfile())) return { ok: false, error: NO_PROFILE };
 
     const startedAt = Date.now();

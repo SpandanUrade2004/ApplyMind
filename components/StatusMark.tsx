@@ -9,13 +9,6 @@ export const FILL_STATUS_LABEL: Record<FillStatus, string> = {
   filled: 'Filled',
   skipped: 'Left as is',
 };
-/** The same, said about one field. */
-export const FILL_STATUS_ONE: Record<FillStatus, string> = {
-  needs_you: 'needs you',
-  suggested: 'check it',
-  filled: 'filled',
-  skipped: 'left as is',
-};
 
 /** `waiting`: a fill is running and has not reached this field yet. */
 export type MarkStatus = FillStatus | 'waiting';

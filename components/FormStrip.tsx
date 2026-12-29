@@ -1,8 +1,9 @@
 // The form strip: one mark per field, in page order, so any form can be read at a glance.
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { Tooltip } from '@/components/ui/popover';
+import { FILL_STATUS_ONE } from '@/lib/labels';
 import { cn } from '@/lib/utils';
-import { FILL_STATUS_ONE, StatusMark, type MarkStatus } from './StatusMark';
+import { StatusMark, type MarkStatus } from './StatusMark';
 
 export interface StripField {
   id: string;

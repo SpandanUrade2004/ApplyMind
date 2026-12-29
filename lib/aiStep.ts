@@ -1,6 +1,7 @@
 // Matching step 4 (section 8.2): plan the single batched AI call from what rules left unresolved, and
 // apply its answer deterministically. The AI only names a field type, picks an existing option, or drafts
 // text; values for known types always come from the profile.
+import { fieldTypeLabel } from './labels';
 import { asksForWriting, FIELD_TYPE_SPECS, LLM_CLASSIFIABLE_FIELD_TYPES, resolveFromProfile, type FieldType } from './fieldTypes';
 import { formatValue } from './formatter';
 import { countDecisions, type FillDecision } from './matcher';
@@ -205,7 +206,7 @@ export function applyAiResult(
           value: formatted.value,
           source: 'ai',
           confidence: c.confidence,
-          note: `AI ${pct(c.confidence)}: ${type} → from your profile${formatted.suggestion ? ` (${formatted.suggestion})` : ''}`,
+          note: `AI ${pct(c.confidence)}: ${fieldTypeLabel(type)} → from your profile${formatted.suggestion ? ` (${formatted.suggestion})` : ''}`,
         };
       }
     }
@@ -221,7 +222,7 @@ export function applyAiResult(
       };
     }
     // A known type with no profile value (salary, how you heard…): only the user knows, so no draft is used.
-    return { ...d, fieldType: type, confidence: c.confidence, note: `AI ${pct(c.confidence)}: ${type} — needs your answer` };
+    return { ...d, fieldType: type, confidence: c.confidence, note: `AI ${pct(c.confidence)}: ${fieldTypeLabel(type ?? 'unknown')} — needs your answer` };
   });
 }
 

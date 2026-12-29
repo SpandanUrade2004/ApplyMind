@@ -89,7 +89,7 @@ describe('Google Forms (synthetic)', () => {
     expect(document.querySelector('[aria-label="Hybrid"]')!.getAttribute('aria-checked')).toBe('true');
     expect(document.querySelector('[aria-label="Onsite"]')!.getAttribute('aria-checked')).toBe('false');
     expect(document.querySelector('[aria-label^="I agree"]')!.getAttribute('aria-checked')).toBe('false');
-    expect(byLabel(r, 'Full Name').handle.container.style.outline).toContain('2px solid');
+    expect(byLabel(r, 'Full Name').handle.container.style.outline).toContain('1.5px solid');
 
     await filler.revertAll();
     expect(val('Full Name')).toBe('');
@@ -98,7 +98,8 @@ describe('Google Forms (synthetic)', () => {
     expect(document.querySelector('[role="option"][data-value=""]')!.getAttribute('aria-selected')).toBe('true');
     expect(document.querySelectorAll('[role="checkbox"][aria-checked="true"]')).toHaveLength(0);
     expect(byLabel(r, 'Full Name').handle.container.style.outline).toBe('');
-    expect(document.querySelector('[data-applymind-status]')).toBeNull();
+    expect(document.querySelector('[data-applymind-status], [aria-description], #applymind-marks')).toBeNull();
+    expect(byLabel(r, 'Full Name').handle.container.hasAttribute('style')).toBe(false);
     expect((window as unknown as { __submitted: boolean }).__submitted).toBe(false);
   });
 });

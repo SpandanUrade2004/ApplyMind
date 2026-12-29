@@ -20,6 +20,7 @@ import {
 } from '@/lib/messages';
 import { createJdReader, type PageJd } from '@/lib/jd';
 import { readJobInfo } from '@/lib/jobInfo';
+import { sourceLabel } from '@/lib/labels';
 import type { FillDecision } from '@/lib/matcher';
 import { isApplyButton } from '@/lib/metrics';
 import { currentValueOf, loadComboOptions, scan, type FieldHandle } from '@/lib/scanner';
@@ -53,8 +54,7 @@ function pageReport(): PageReport {
 }
 
 function tooltipFor(item: FillReportItem): string {
-  if (item.status === 'needs_you') return item.note ?? 'needs you';
-  return `${item.source}${item.note ? ` — ${item.note}` : ''}`;
+  return [item.status === 'needs_you' ? '' : sourceLabel(item), item.note].filter(Boolean).join(' · ');
 }
 
 /** Each field's last decision, so an unchanged one is not applied again (a city search can take seconds). */

@@ -2,6 +2,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { outlineFor, PAGE_COLORS } from '@/lib/pageMarks';
 import { DEFAULT_SETTINGS, settingsSchema } from '@/lib/schemas';
 import { toTheme } from '@/lib/theme';
 
@@ -43,6 +44,16 @@ describe.each([['light', 0], ['dark', 1]] as const)('%s theme', (_name, i) => {
   });
   it.each(['background', 'surface'])('input borders show on %s', (on) => {
     expect(contrast(tokens.get('input')![i], tokens.get(on)![i])).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe.each([['light', 0, ['#ffffff', '#f6f8fb', '#f1f3f4']], ['dark', 1, ['#141a28', '#000000', '#2b2b2b']]] as const)('marks on a %s job page', (name, i, pages) => {
+  it('use the interface colours', () => {
+    for (const [token, color] of Object.entries(PAGE_COLORS[name])) expect([token, color]).toEqual([token, tokens.get(token)![i]]);
+  });
+  it.each(['filled', 'suggested', 'needs_you'] as const)('the line of a %s field shows', (status) => {
+    const color = /#[0-9a-f]{6}/.exec(outlineFor(status, name))![0];
+    for (const page of pages) expect(contrast(color, page)).toBeGreaterThanOrEqual(4.5);
   });
 });
 

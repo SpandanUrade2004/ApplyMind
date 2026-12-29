@@ -1,6 +1,7 @@
 // The one place that turns internal names into the words people read. Screens never print an internal name.
 import type { Answer, AppStatus, EducationEntry, PromptTaskId, WorkMode } from './types';
 import type { FieldType } from './fieldTypes';
+import type { FillDecision, FillStatus } from './matcher';
 
 const ACRONYMS: Record<string, string> = { ai: 'AI', ml: 'ML', ctc: 'CTC', cgpa: 'CGPA', ug: 'UG', pg: 'PG', url: 'URL', id: 'ID', linkedin: 'LinkedIn', github: 'GitHub' };
 
@@ -19,6 +20,21 @@ export function plain(name: string): string {
 
 export const trackLabel = (track: string): string => plain(track);
 export const statusLabel = (status: AppStatus): string => plain(status);
+
+/** A field's state, said about one field. */
+export const FILL_STATUS_ONE: Record<FillStatus, string> = {
+  needs_you: 'needs you',
+  suggested: 'check it',
+  filled: 'filled',
+  skipped: 'left as is',
+};
+
+/** Where a value came from, unless the note says it already. */
+export function sourceLabel(d: Pick<FillDecision, 'source' | 'confidence' | 'note'>): string {
+  if (/^(AI|answer bank|from your profile)/i.test(d.note ?? '')) return '';
+  const name = { ai: 'AI', bank: 'answer bank', profile: 'profile', none: '' }[d.source];
+  return name && `${name}${d.confidence !== undefined ? ` ${d.confidence.toFixed(2)}` : ''}`;
+}
 
 const FIELD_LABELS: Partial<Record<FieldType, string>> = {
   dob: 'Date of birth',
