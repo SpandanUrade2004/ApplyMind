@@ -198,6 +198,19 @@ describe('pinned JD', () => {
     expect(withScore).toMatchObject({ jdText: 'Long JD text', track: 'data_science', matchScore: 100 });
     expect(withJd({ ...app, track: 'product', matchScore: 10 }, undefined, pin, profile, now)).toMatchObject({ track: 'product', matchScore: 10 });
   });
+
+  it('names the job from the pinned JD only when the form does not, and never mixes two companies', () => {
+    const app = { ...buildApplication(startSession(undefined, 'https://careers.example.com/apply', now - 5000), [], now, 'a'), company: '', role: '' };
+    const named = { ...pin, company: 'Cisco', role: 'ML Intern' };
+    const names = (a: typeof app, pageJd?: string) => {
+      const r = withJd(a, pageJd, named, profile, now);
+      return [r.role, r.company];
+    };
+    expect(names(app)).toEqual(['ML Intern', 'Cisco']);
+    expect(names({ ...app, company: 'cisco' })).toEqual(['ML Intern', 'cisco']);
+    expect(names({ ...app, company: 'Acme' })).toEqual(['', 'Acme']);
+    expect(names(app, 'The page has its own job description')).toEqual(['', '']);
+  });
 });
 
 describe('resume import', () => {

@@ -2,6 +2,7 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { DB_NAME } from './constants';
 import { isSecretLabel } from './secrets';
+import { decodeEntities } from './utils';
 import type { Answer, Application, PinnedJd, Profile, RequestLogEntry, ResumeVersion } from './types';
 
 export class ApplyMindDB extends Dexie {
@@ -40,4 +41,14 @@ export async function getProfile(database: ApplyMindDB = db): Promise<Profile | 
 
 export async function saveProfile(profile: Profile, database: ApplyMindDB = db): Promise<void> {
   await database.profile.put({ ...profile, id: 'me', updatedAt: Date.now() });
+}
+
+/** Up to Phase 4 a name could be saved as "AI &amp; Data". Not a database version, so older builds can still open the data. */
+export async function repairNames(database: ApplyMindDB = db): Promise<void> {
+  await database.applications
+    .filter((a) => decodeEntities(a.role) !== a.role || decodeEntities(a.company) !== a.company)
+    .modify((a) => {
+      a.role = decodeEntities(a.role);
+      a.company = decodeEntities(a.company);
+    });
 }

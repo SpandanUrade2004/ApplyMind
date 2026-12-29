@@ -20,8 +20,23 @@ function describeSent(marks: FillStatus[]): string {
   return `${marks.length} fields: ${parts.join(', ')}`;
 }
 
-/** The strip of an application in the Tracker. Smaller, because a row has to stay short. */
-export function SentStrip({ marks, className }: { marks: FillStatus[]; className?: string }) {
+/** Two lines of marks in a Tracker row. */
+const ROW_MAX = 28;
+const ORDER: FillStatus[] = ['filled', 'suggested', 'needs_you', 'skipped'];
+
+/** The strip of an application in the Tracker. Smaller, because a row has to stay short; with `row`, a very long form becomes one mark and a number per state. */
+export function SentStrip({ marks, row, className }: { marks: FillStatus[]; row?: boolean; className?: string }) {
+  if (row && marks.length > ROW_MAX) {
+    return (
+      <div role="img" aria-label={describeSent(marks)} className={cn('flex flex-wrap gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground tabular-nums', className)}>
+        {ORDER.filter((s) => marks.includes(s)).map((s) => (
+          <span key={s} className="inline-flex items-center gap-1">
+            <StatusMark status={s} className="size-2.5" /> {marks.filter((m) => m === s).length}
+          </span>
+        ))}
+      </div>
+    );
+  }
   return (
     <div role="img" aria-label={describeSent(marks)} className={cn('flex flex-wrap gap-0.5', className)}>
       {marks.map((m, i) => (

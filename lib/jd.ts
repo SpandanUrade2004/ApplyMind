@@ -1,7 +1,7 @@
 // Job description from the page (section 11.1), read locally in the content script.
 // Order: the site adapter's selector → a single schema.org JobPosting description → the largest text block that
 // reads like a JD (mentions responsibilities / requirements / qualifications) and holds no form.
-import { readJobInfo } from './jobInfo';
+import { jobPostings, readJobInfo } from './jobInfo';
 import { type SiteAdapter } from './sites/types';
 
 export interface PageJd {
@@ -40,18 +40,7 @@ function htmlToText(html: string, doc: Document): string {
 }
 
 function fromJsonLd(doc: Document): string | undefined {
-  const found: string[] = [];
-  for (const s of doc.querySelectorAll('script[type="application/ld+json"]')) {
-    try {
-      const data = JSON.parse(s.textContent ?? '') as unknown;
-      for (const n of Array.isArray(data) ? data : [data]) {
-        const node = n as { '@type'?: unknown; description?: unknown } | null;
-        if (node?.['@type'] === 'JobPosting' && typeof node.description === 'string') found.push(htmlToText(node.description, doc));
-      }
-    } catch {
-      // not JSON
-    }
-  }
+  const found = jobPostings(doc).flatMap((p) => (typeof p.description === 'string' ? [htmlToText(p.description, doc)] : []));
   return found.length === 1 ? found[0] : undefined;
 }
 

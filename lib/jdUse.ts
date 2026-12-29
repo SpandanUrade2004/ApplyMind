@@ -54,6 +54,12 @@ export function withJd(app: Application, pageJd: string | undefined, pin: Pinned
   const p = pinApplies(pin, pageJd, app.url, now);
   const jdText = app.jdText ?? pageJd ?? p?.text;
   const next: Application = { ...app, ...(jdText ? { jdText } : {}) };
+  // The form does not say which job it is for, the pinned JD does (unless that is another company's).
+  const same = (a: string, b?: string) => a.trim().toLowerCase() === b?.trim().toLowerCase();
+  if (p && (!app.company || same(app.company, p.company)) && (!app.role || same(app.role, p.role))) {
+    next.company = app.company || p.company || '';
+    next.role = app.role || p.role || '';
+  }
   // The resume made for this JD (section 11.10).
   if (p?.resumeVersionId && next.resumeVersionId === undefined) next.resumeVersionId = p.resumeVersionId;
   if (p?.extracted && profile) {

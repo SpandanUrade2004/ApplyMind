@@ -172,6 +172,10 @@ describe('readJobInfo', () => {
     expect(readJobInfo(doc(posting('APM', 'Acme') + posting('SDE', 'Other')))).toEqual({});
     expect(readJobInfo(doc('<script type="application/ld+json">{broken</script>'))).toEqual({});
   });
+  it('reads postings inside an @graph, and decodes HTML codes', () => {
+    const graph = { '@graph': [{ '@type': 'WebPage' }, { '@type': ['JobPosting'], title: 'Data Scientist (AI &amp; Data)', hiringOrganization: 'R&#38;D &lt;Labs&gt; &unknown;' }] };
+    expect(readJobInfo(doc(`<script type="application/ld+json">${JSON.stringify(graph)}</script>`))).toEqual({ company: 'R&D <Labs> &unknown;', role: 'Data Scientist (AI & Data)' });
+  });
   it('uses site selectors first', () => {
     const html = `<div class="easy_apply_meta"><h2 class="job-internship-name"> Data  Intern </h2><p class="company-name">Acme</p></div>`;
     expect(readJobInfo(doc(html), pickAdapter('https://internshala.com/job/x'))).toEqual({ company: 'Acme', role: 'Data Intern' });

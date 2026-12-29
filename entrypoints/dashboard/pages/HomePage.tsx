@@ -178,6 +178,6 @@ function DueRow({ app, now }: { app: Application; now: number }) {
 
 /** The strip, or in words what older applications and the ones added by hand have instead. */
 export function FormSummary({ app }: { app: Application }) {
-  if (app.marks?.length) return <SentStrip marks={app.marks} />;
+  if (app.marks?.length) return <SentStrip marks={app.marks} row />;
   return <span className="text-xs text-muted-foreground">{app.manual ? 'Added by hand' : app.fieldsTotal ? `${app.fieldsAutoFilled} of ${app.fieldsTotal} filled` : 'No fields seen'}</span>;
 }
