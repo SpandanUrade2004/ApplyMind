@@ -27,4 +27,12 @@ export function siteKey(href: string): string {
   }
 }
 
+/** The site key for what someone typed: an address with or without https://, with a path or not. */
+export function siteFromInput(text: string): string | undefined {
+  const typed = text.trim().toLowerCase();
+  const href = /^https?:\/\//.test(typed) ? typed : `https://${typed}`;
+  const site = /\s/.test(typed) ? '' : siteKey(href);
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/forms)?$/.test(site) ? site : undefined;
+}
+
 export type { SiteAdapter } from './types';

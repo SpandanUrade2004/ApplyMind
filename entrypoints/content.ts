@@ -164,7 +164,7 @@ async function fill(only?: ReadonlySet<string>): Promise<FrameFillResult> {
   const order = new Map(fields.map((f, i) => [f.fieldId, i]));
   const inOrder = <T extends { fieldId: string }>(list: T[]) => [...list].sort((a, b) => order.get(a.fieldId)! - order.get(b.fieldId)!);
   const jd = pageJd(true)?.text;
-  const extra = { url, ...(jd ? { jd } : {}) };
+  const extra = { url, job: readJobInfo(document, pickAdapter(url)), ...(jd ? { jd } : {}) };
   const failed = (e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) });
 
   // Step 1: what rules know. Plain boxes first, so the page fills at once; boxes that open a list have to be opened

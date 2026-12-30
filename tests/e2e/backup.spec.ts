@@ -14,6 +14,7 @@ test('a backup restores everything except API keys in a fresh browser profile', 
   await extPage.getByRole('button', { name: 'Save', exact: true }).click();
   await extPage.getByText('Saved.').waitFor();
 
+  await extPage.evaluate(() => (location.hash = '#/settings/data'));
   const [download] = await Promise.all([extPage.waitForEvent('download'), extPage.getByRole('button', { name: 'Export backup' }).click()]);
   const file = info.outputPath('backup.json');
   await download.saveAs(file);
@@ -26,9 +27,10 @@ test('a backup restores everything except API keys in a fresh browser profile', 
   });
   try {
     const page = await fresh.newPage();
-    await page.goto(`chrome-extension://${FIXED_ID}/dashboard.html#/settings`);
+    await page.goto(`chrome-extension://${FIXED_ID}/dashboard.html#/settings/data`);
     await page.getByLabel('Backup file').setInputFiles(file);
     await expect(page.getByText('Restored your profile')).toBeVisible();
+    await page.evaluate(() => (location.hash = '#/settings/ai'));
     await expect(page.getByPlaceholder('model id', { exact: true })).toHaveValue('my-model');
     await page.evaluate(() => (location.hash = '#/profile'));
     await expect(page.locator('input[value="Asha Example"]').first()).toBeVisible();

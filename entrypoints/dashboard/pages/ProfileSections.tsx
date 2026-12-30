@@ -1,6 +1,7 @@
 // The Profile page's sections. Each edits the page's draft; nothing is stored before Save.
 import { createContext, useContext, useId, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import { SectionHead } from '@/components/Sections';
 import { Button } from '@/components/ui/button';
 import { Field, Input, Select, Textarea } from '@/components/ui/form';
 import { Sortable } from '@/components/ui/sortable';
@@ -76,18 +77,6 @@ function TrackPicker({ value, onChange, of }: { value: Track[]; onChange: (t: Tr
         </label>
       ))}
       {value.length ? null : <span className="text-muted-foreground">All jobs</span>}
-    </div>
-  );
-}
-
-function SectionHead({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
-  return (
-    <div className="flex items-start justify-between gap-4">
-      <div>
-        <h2 className="text-lg font-semibold">{title}</h2>
-        {children ? <p className="max-w-prose text-sm text-muted-foreground">{children}</p> : null}
-      </div>
-      {action}
     </div>
   );
 }

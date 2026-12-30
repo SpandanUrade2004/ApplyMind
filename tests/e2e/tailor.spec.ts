@@ -83,6 +83,12 @@ test('tailor, review, export and keep a resume version', async ({ context, extPa
   const version = extPage.getByRole('article', { name: 'AI Engineering Intern at Acme' });
   await expect(version).toContainText('1 page');
   await expect(version.getByRole('button', { name: 'Download PDF' })).toBeVisible();
+  await expect(version.getByRole('button', { name: 'Preview AI Engineering Intern at Acme' }).locator('canvas')).toHaveCount(1); // the page itself
+  await version.getByRole('button', { name: 'Preview', exact: true }).click();
+  const preview = extPage.getByRole('dialog', { name: 'AI Engineering Intern at Acme' });
+  await expect(preview.getByRole('img', { name: 'Page 1 of 1 of your resume' })).toBeVisible();
+  await extPage.screenshot({ path: info.outputPath('resume-preview.png') });
+  await extPage.keyboard.press('Escape');
 
   // A second version, with the original wording: the two can be compared.
   await card.getByRole('button', { name: 'Use original' }).click();
@@ -92,7 +98,16 @@ test('tailor, review, export and keep a resume version', async ({ context, extPa
   const compare = extPage.getByRole('region', { name: 'Compare' });
   await expect(compare).toContainText('Built an ML churn model');
   await expect(compare).toContainText('Built a churn prediction model');
+  // Only the reworded line, with the words that differ marked.
+  await expect(compare).toContainText('1 line differs');
+  await expect(compare.locator('tbody tr')).toHaveCount(2); // its section and the line
+  expect((await compare.locator('mark').allTextContents()).join(' ')).toMatch(/ML/);
+  await expect(compare.locator('mark', { hasText: 'Built' })).toHaveCount(0);
   await extPage.screenshot({ path: info.outputPath('resumes.png'), fullPage: true });
+  await compare.getByRole('button', { name: 'Show everything' }).click();
+  expect(await compare.locator('tbody tr').count()).toBeGreaterThan(8);
+  await compare.getByRole('button', { name: 'Close' }).click();
+  await expect(compare).toHaveCount(0);
 
   // Nothing that identifies the user was sent.
   expect(prompts.length).toBeGreaterThanOrEqual(2);

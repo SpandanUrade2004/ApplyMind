@@ -136,7 +136,7 @@ test('the theme follows the system until it is chosen, and is kept', async ({ ex
   await expect(popup.getByRole('heading', { name: 'ApplyMind' })).toBeVisible();
 
   // Chosen in Settings: applies at once, on open pages too, without pressing Save.
-  await extPage.evaluate(() => (location.hash = '#/settings'));
+  await extPage.evaluate(() => (location.hash = '#/settings/appearance'));
   await extPage.getByRole('radio', { name: 'Light' }).check();
   expect(await background(extPage)).toBe(LIGHT);
   await expect.poll(() => background(popup)).toBe(LIGHT);

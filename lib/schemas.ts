@@ -236,6 +236,8 @@ export const requestLogEntrySchema = z.object({
   task: promptTaskIdSchema,
   promptVersion: z.string(),
   promptText: z.string(),
+  form: z.string().optional(),
+  formName: z.string().optional(),
   responseText: z.string(),
   durationMs: z.number(),
   ok: z.boolean(),

@@ -216,6 +216,14 @@ test('Try again, Shorter and Longer replace the draft; a dishonest one is refuse
   expect(bodies.at(-1)).toContain('I like this work.');
   for (const b of bodies) expect(b).not.toMatch(/9000000000|asha@|Asha/);
 
+  // What was sent: all of it under this form, with the phone number shown as held back. The form's address was not sent.
+  await extPage.evaluate(() => (location.hash = '#/sent'));
+  const groups = extPage.getByRole('list', { name: 'Requests by form' }).locator(':scope > li');
+  await expect(groups).toHaveCount(1);
+  await expect(groups).toContainText('Held back: your name, phone');
+  await expect(groups).toContainText('internshala.com/application/form/applymind-test');
+  for (const b of bodies) expect(b).not.toContain('applymind-test');
+
   await panel.keyboard.press('Enter');
   await expect(why).toHaveAttribute('data-applymind-status', 'filled');
 });
@@ -255,7 +263,7 @@ test('without the matching model it says so, and still uses answers to questions
     format: 'applymind-backup', version: 1, exportedAt: new Date().toISOString(), settings: {},
     tables: { answers: [{ ...base, id: 'a', question: 'Name of your favourite tool?', answer: 'Notion' }, { ...base, id: 'b', question: 'What size of T-shirt do you wear?', answer: 'L' }] },
   }));
-  await extPage.evaluate(() => (location.hash = '#/settings'));
+  await extPage.evaluate(() => (location.hash = '#/settings/data'));
   await extPage.getByLabel('Backup file').setInputFiles(backup);
   await expect(extPage.getByText('Restored')).toBeVisible();
 

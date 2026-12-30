@@ -84,6 +84,15 @@ export const PROVIDER_MODEL_HINTS: Record<ProviderId, string> = {
   custom: 'Pick a fixed model, not auto, for consistent answers',
 };
 
+/** Where to get a key. */
+export const PROVIDER_KEY_URLS: Partial<Record<ProviderId, string>> = {
+  gemini: 'https://aistudio.google.com/apikey',
+  openai: 'https://platform.openai.com/api-keys',
+  anthropic: 'https://console.anthropic.com/settings/keys',
+  groq: 'https://console.groq.com/keys',
+  openrouter: 'https://openrouter.ai/keys',
+};
+
 /** Providers that work without an API key (a server on the user's own machine may not need one). */
 export const KEY_OPTIONAL_PROVIDERS: ReadonlySet<ProviderId> = new Set(['custom']);
 

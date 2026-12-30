@@ -295,7 +295,7 @@ test('Answer bank: filters, duplicate suggestions and unsaved answers', async ({
     answer('q6', 'Current CTC', '0'),
     answer('q7', 'Expected CTC', '0'),
   ] } }));
-  await go(page, 'settings');
+  await go(page, 'settings/data');
   await page.getByLabel('Backup file').setInputFiles(file);
   await expect(page.getByText('Restored')).toBeVisible();
   await go(page, 'answers');

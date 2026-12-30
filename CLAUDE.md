@@ -244,6 +244,7 @@ export interface RequestLogEntry {
   id: string; timestamp: number; provider: string; model: string;
   task: PromptTaskId; promptVersion: string;
   promptText: string;                // AFTER redaction — exactly what was sent
+  form?: string; formName?: string;  // which form or job it was for; kept in the log only, never sent (v2.0)
   responseText: string; durationMs: number; ok: boolean; error?: string;
 }
 ```
@@ -484,7 +485,7 @@ const out = await extractor(texts, { pooling: 'mean', normalize: true }); // 384
 
 ## 12. Fill metrics (`lib/metrics.ts`)
 
-Per application: `fieldsTotal`, `fieldsAutoFilled` (filled and not changed by the user), `fieldsUserEdited`, `fillDurationSec` (from first Fill click to flush). The v1 goal stays the yardstick: a median `fillDurationSec` under 600 over 10 real applications, with the auto-fill rate reported. On screen it is called "Your fill time", never "MVP gate". It is on the Tracker until Phase 6, then on Insights. Applications added by hand (Phase 4) are left out of the averages.
+Per application: `fieldsTotal`, `fieldsAutoFilled` (filled and not changed by the user), `fieldsUserEdited`, `fillDurationSec` (from first Fill click to flush). The v1 goal stays the yardstick: a median `fillDurationSec` under 600 over 10 real applications, with the auto-fill rate reported. On screen it is called "Your fill time", never "MVP gate". It is on Insights. Applications added by hand (Phase 4) are left out of the averages.
 
 ---
 
@@ -785,6 +786,13 @@ Record any decision not covered above (date — decision — reason).
 - 2026-12-30 — Importing a profile file over an existing profile waits for Save (before, it replaced the profile at once).
 - 2026-12-30 — Reordering (`components/ui/sortable.tsx`) uses native drag and drop plus up and down buttons, and tags (`components/ui/tags.tsx`) a plain input, so there is no new package. Month and date boxes are the browser's own.
 - 2026-12-30 — Duplicate suggestions (`duplicatePairs`): similarity of at least 0.85, or 0.65 with the same answer (true paraphrases score 0.65 to 0.78), same wording when not embedded yet, and the guard must pass. "Keep both" is remembered in `Answer.notSameAs`. Merging has Undo now.
+- 2026-12-30 — Every AI request is logged with the form or job it was for (`FormRef` in `lib/sentLog.ts`: the same key the Tracker uses for a form, and the job's name). It is not part of the prompt. "What was sent" groups by it; connection tests and resume imports have their own groups, and older requests are under "Earlier". A group takes its name from the application, if the form became one.
+- 2026-12-30 — In "What was sent" the fixed instructions are shown apart from the text about the form, and only placeholders in that text count as "held back": the instructions mention placeholders as examples. The page loads 300 requests at a time.
+- 2026-12-30 — Resumes are compared line by line (`lib/compare.ts`): a changed line is put next to the one it is most like (at least 40% shared words), and only the words that differ are marked, with a highlighter and an underline. Lines that are the same are hidden until asked for. Page pictures are drawn when they come into view.
+- 2026-12-30 — Insights starts with the last 4 weeks in sentences (`whatChanged`). They are compared with the 4 weeks before only when both have at least 3 filled forms, and "moved forward" is never compared, because dates of status changes are only known since v2.0.
+- 2026-12-30 — Settings has five sections (`#/settings/<section>`). Everything applies as soon as it is changed, except AI, which waits for Save or Test connection and asks before unsaved edits are lost. Saving AI writes only its own settings. Sites can be turned off by address, not only from the side panel.
+- 2026-12-30 — Quick search (Ctrl/Cmd+K, or the button in the side list) covers pages, their sections, applications and answers, on this computer only. It does not open while another dialog is open.
+- 2026-12-30 — The shared dialog reports Escape, the close button and the backdrop at once instead of waiting for the browser's `close` event, which comes a few milliseconds late: a dialog opened again in between used to close itself.
 - 2026-12-13 — Draft facts describe the degree by date: a course whose end year has passed, or ends this year and it is July or later, is "Completed <degree> in <year>" (certificate pending does not matter); otherwise "<degree> student, graduating in <year>".
 - 2026-12-13 — A draft the AI wrote is used (yellow) whenever the question is open or the AI could not classify it; it is dropped only when the AI names a known type with no profile value (salary, how you heard…), because only the user knows those. `usedFacts` are compared ignoring case, spacing and trailing punctuation so formatting slips do not throw away the whole answer.
 - 2026-12-13 — Failed AI calls log the provider's raw error (name, HTTP status, message, body; never the key) next to the plain-words message, and a timeout is only reported when our own 30 s timer fired.
@@ -837,4 +845,5 @@ Claude Code: tick items as they are completed and note anything left over.
   - Model cases (2026-12-29, with answer_from_facts v1.0.0): openai/gpt-oss-120b on Groq 56/56 (100%), no identity value in any prompt. One model only, as for v1.0.
   - Phases 2 to 4: the owner tried them on real applications and confirmed on 2026-12-29 that they work, including the country code list and citizenship. Not confirmed yet: Try again, Shorter and Longer with a live model, and the chip on a real multi-step form.
   - Phase 5 (Profile and Answer bank) — code done 2026-12-30 (typecheck clean, 742 unit tests, 40 e2e tests including the real local embeddings; the similarity probe was not run). No prompt changed. Done: section list with what is missing, tag, month and date inputs, reordering, Save bar and leave question, resume import item by item, Answer bank as list and detail with filters, duplicate suggestions and Undo for merges.
+  - Phase 6 (Resumes, Insights, What was sent, Settings, quick search) — code done 2026-12-30 (typecheck clean, 755 unit tests, 43 e2e tests including the real local embeddings; the similarity probe was not run). No prompt changed. Done: page pictures and a comparison that marks the changed words, what changed in the last 4 weeks, fill time moved from the Tracker, requests grouped by form with held-back details marked, Settings in five sections with AI in three steps, quick search.
   - Waiting on the user: a real resume PDF with a live model (Phase 5).

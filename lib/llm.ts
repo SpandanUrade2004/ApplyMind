@@ -13,6 +13,7 @@ import type { PromptSpec } from './prompts/types';
 import { breakerKey, type CircuitBreaker } from './breaker';
 import { failedGeneration, isJsonRejection, parseWithSchema, TEXT_MODE_NOTE } from './jsonMode';
 import { assertNoPII, makeRedactor, PIILeakError } from './redact';
+import type { FormRef } from './sentLog';
 import type { Profile, PromptTaskId, RequestLogEntry, Settings } from './types';
 import { newId } from './utils';
 
@@ -369,6 +370,8 @@ export async function runTask<I, O>(
   ctx: {
     settings: Settings;
     identity: Profile['identity'];
+    /** For the log only. */
+    about?: FormRef;
     /** Whole-call budget (all attempts); default LLM_TIMEOUT_MS. */
     timeoutMs?: number;
     /** tests only */ model?: LanguageModel;
@@ -396,6 +399,7 @@ export async function runTask<I, O>(
     promptVersion: spec.version,
     promptText: `${spec.system}\n\n---\n\n${promptFor(feedback)}`,
     attempt,
+    ...ctx.about,
   });
   const now = ctx.deps?.now ?? Date.now;
   let feedbackSent: string | undefined;

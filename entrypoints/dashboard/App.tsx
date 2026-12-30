@@ -17,6 +17,7 @@ import { UndoBar } from '@/components/UndoBar';
 import { Wordmark } from '@/components/Wordmark';
 import { leaveGuard, type LeaveGuard } from '@/lib/leaveGuard';
 import { cn } from '@/lib/utils';
+import { QuickSearch } from './QuickSearch';
 import { HomePage } from './pages/HomePage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RequestLogPage } from './pages/RequestLogPage';
@@ -93,7 +94,8 @@ export default function App() {
   return (
     <div className="flex min-h-screen">
       <nav className="flex w-56 shrink-0 flex-col gap-1 border-r p-3">
-        <Wordmark as="div" className="px-2 pb-5 pt-2" />
+        <Wordmark as="div" className="px-2 pb-4 pt-2" />
+        <QuickSearch pages={NAV} />
         {NAV.map(({ id, label, icon: Icon }) => (
           <a
             key={id}

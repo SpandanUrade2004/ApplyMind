@@ -10,7 +10,6 @@ import { appTitle, CLOSED_STATUSES, dayLabel, dueFollowUps, filterApps, shortDat
 import { TRACKS } from '@/lib/constants';
 import { db } from '@/lib/db';
 import { statusLabel, trackLabel } from '@/lib/labels';
-import { formatDuration, mvpGate, MVP_APPLICATIONS, MVP_MEDIAN_SEC } from '@/lib/metrics';
 import type { Application, AppStatus } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { appHref, FollowUpMenu, setStatus, STATUSES, StatusSelect, useNow } from '../appActions';
@@ -122,7 +121,6 @@ export function TrackerPage({ itemId }: { itemId?: string }) {
         />
       ) : null}
       {shown.length ? view === 'table' ? <Table apps={shown} now={now} onPickDate={pickDate} /> : <Kanban apps={shown} now={now} unfold={filter.status} /> : null}
-      {apps.length ? <FillTime apps={apps} /> : null}
 
       <AddApplication open={adding} onClose={() => setAdding(false)} />
       <ApplicationDrawer
@@ -135,34 +133,6 @@ export function TrackerPage({ itemId }: { itemId?: string }) {
         }}
       />
     </div>
-  );
-}
-
-/** Moves to Insights in Phase 6. */
-function FillTime({ apps }: { apps: Application[] }) {
-  const gate = mvpGate(apps);
-  const stats = [
-    ['Applications', `${gate.applications} / ${MVP_APPLICATIONS}`],
-    ['Median fill time', gate.medianSec === undefined ? '—' : formatDuration(gate.medianSec)],
-    ['Auto-fill rate', gate.autoFillRate === undefined ? '—' : `${Math.round(gate.autoFillRate * 100)}%`],
-    ['Goal', gate.passed ? 'Reached' : 'In progress'],
-  ];
-  return (
-    <section aria-label="Your fill time" className="mt-4 flex flex-col gap-2 border-t pt-4">
-      <h2 className="font-semibold">Your fill time</h2>
-      <dl className="flex flex-wrap gap-x-8 gap-y-2">
-        {stats.map(([label, value]) => (
-          <div key={label}>
-            <dt className="text-xs text-muted-foreground">{label}</dt>
-            <dd className="text-lg font-semibold tabular-nums">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="max-w-prose text-xs text-muted-foreground">
-        The goal: {MVP_APPLICATIONS} real applications with a median under {MVP_MEDIAN_SEC / 60} minutes, from the first Fill click to submit.
-        Applications added by hand do not count. Delete test entries so they do not either.
-      </p>
-    </section>
   );
 }
 

@@ -30,9 +30,12 @@ function Modal({ open, onClose, title, children, footer, className }: DialogProp
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      onClose={() => open && onClose()}
+      // Escape says so at once. The close event comes a few milliseconds later, when the dialog may already be open again;
+      // it is only for a close the browser did without asking first.
+      onCancel={(e) => e.target === e.currentTarget && onClose()}
+      onClose={() => open && !ref.current?.open && onClose()}
       // Only the dialog itself, not its content, is hit when the backdrop is pressed.
-      onMouseDown={(e) => e.target === e.currentTarget && ref.current?.close()}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       className={cn('border bg-surface p-0 text-foreground backdrop:bg-backdrop', className)}
     >
       {open ? (
@@ -41,7 +44,7 @@ function Modal({ open, onClose, title, children, footer, className }: DialogProp
             <h2 id={titleId} className="text-base font-semibold">
               {title}
             </h2>
-            <Button variant="ghost" size="icon" aria-label="Close" onClick={() => ref.current?.close()}>
+            <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
               <X />
             </Button>
           </header>

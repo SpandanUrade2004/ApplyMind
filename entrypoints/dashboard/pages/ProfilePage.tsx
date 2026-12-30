@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, Ellipsis, FileText, FileUp, Trash2 } from 'lucide-react';
+import { SECTION_GRID, SectionNav } from '@/components/Sections';
 import { Button } from '@/components/ui/button';
 import { Alert } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/dialog';
@@ -275,40 +276,31 @@ export function ProfilePage({ itemId }: { itemId?: string }) {
       {progress}
       {message}
 
-      <div className="grid gap-6 lg:grid-cols-[12.5rem_minmax(0,1fr)] lg:gap-8">
-        <nav aria-label="Profile sections">
-          <ul className="flex flex-wrap gap-1 lg:sticky lg:top-6 lg:flex-col">
-            {PROFILE_SECTIONS.map(({ id, label }) => {
-              const toFix = open.filter((p) => sectionOf(p.path) === id).length;
-              const gaps = missing.filter((p) => sectionOf(p) === id);
-              return (
-                <li key={id}>
-                  <a
-                    href={sectionHref(id)}
-                    aria-current={section === id ? 'true' : undefined}
-                    className={cn('flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-muted', section === id && 'bg-muted font-medium text-primary')}
-                  >
-                    {label}
-                    <span className={cn('flex items-center gap-1 text-xs font-normal', toFix || gaps.length ? 'text-needs' : 'text-muted-foreground')}>
-                      {toFix ? (
-                        `${toFix} to fix`
-                      ) : gaps.length ? (
-                        `${gaps.length} missing`
-                      ) : sectionEmpty(draft, id) ? (
-                        'Empty'
-                      ) : (
-                        <>
-                          <Check aria-hidden className="size-3.5 text-filled" />
-                          <span className="sr-only">complete</span>
-                        </>
-                      )}
-                    </span>
-                  </a>
-                </li>
-              );
-            })}
-          </ul>
-        </nav>
+      <div className={SECTION_GRID}>
+        <SectionNav
+          label="Profile sections"
+          current={section}
+          items={PROFILE_SECTIONS.map(({ id, label }) => {
+            const toFix = open.filter((p) => sectionOf(p.path) === id).length;
+            const gaps = missing.filter((p) => sectionOf(p) === id).length;
+            const text = toFix ? `${toFix} to fix` : gaps ? `${gaps} missing` : sectionEmpty(draft, id) ? 'Empty' : undefined;
+            return {
+              id,
+              label,
+              href: sectionHref(id),
+              aside: (
+                <span className={cn('flex items-center text-xs font-normal', toFix || gaps ? 'text-needs' : 'text-muted-foreground')}>
+                  {text ?? (
+                    <>
+                      <Check aria-hidden className="size-3.5 text-filled" />
+                      <span className="sr-only">complete</span>
+                    </>
+                  )}
+                </span>
+              ),
+            };
+          })}
+        />
         <div ref={fields} className="flex min-w-0 flex-col gap-5">
           <Marks.Provider value={marks}>
             <View key={section} p={draft} change={(next) => setDraft((d) => d && next(d))} onOffer={(w) => offers.current.push(w)} />

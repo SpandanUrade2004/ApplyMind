@@ -1,21 +1,43 @@
-// Settings → Backup: export everything (except API keys) to a file, and restore it.
-import { useRef, useState } from 'react';
+// Settings → Data: export everything (except API keys) to a file, restore it, or delete it all.
+import { useRef, useState, type ReactNode } from 'react';
 import { browser } from 'wxt/browser';
 import { Download, Trash2, Upload } from 'lucide-react';
+import { SectionHead } from '@/components/Sections';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialog';
-import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Alert } from '@/components/ui/card';
 import { buildBackup, mergeSettings, parseBackup, restoreTables, type Counts } from '@/lib/backup';
 import { downloadBlob } from '@/lib/download';
 import { db, TABLE_NAMES } from '@/lib/db';
 import { getSettings, saveSettings } from '@/lib/settings';
-import type { Settings } from '@/lib/types';
 import { undoStore } from '@/lib/undo';
 
 const describe = (c: Counts) =>
   `${c.profile ? 'your profile' : 'no profile'}, ${c.answers} answers, ${c.applications} applications, ${c.resumeVersions} resumes, ${c.requestLog} AI requests`;
 
-export function BackupCard({ onRestored }: { onRestored: (s: Settings) => void }) {
+export function DataSettings() {
+  return (
+    <>
+      <SectionHead title="Data">Everything is stored in this browser only. ApplyMind has no server.</SectionHead>
+      <Backup />
+      <ClearData />
+    </>
+  );
+}
+
+function Part({ title, about, children }: { title: string; about: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="flex flex-col gap-3 border-t pt-5">
+      <div>
+        <h3 className="font-medium">{title}</h3>
+        <p className="max-w-prose text-sm text-muted-foreground">{about}</p>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Backup() {
   const file = useRef<HTMLInputElement>(null);
   const [msg, setMsg] = useState<{ kind: 'success' | 'warning' | 'error'; text: string } | null>(null);
 
@@ -34,7 +56,7 @@ export function BackupCard({ onRestored }: { onRestored: (s: Settings) => void }
       const res = parseBackup(await f.text());
       if (!res.ok) return setMsg({ kind: 'error', text: res.error });
       const counts = await restoreTables(db, res.backup);
-      onRestored(await saveSettings(mergeSettings(await getSettings(), res.backup.settings)));
+      await saveSettings(mergeSettings(await getSettings(), res.backup.settings));
       const skipped = Object.entries(res.backup.skipped).filter(([, n]) => n > 0);
       setMsg({
         kind: skipped.length ? 'warning' : 'success',
@@ -48,15 +70,7 @@ export function BackupCard({ onRestored }: { onRestored: (s: Settings) => void }
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Backup</CardTitle>
-        <CardDescription>
-          One file with your profile, answers, applications and settings. It contains personal details, so keep it private.
-          API keys are left out.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+    <Part title="Backup" about="One file with your profile, answers, applications, resumes and settings. It contains personal details, so keep it private. API keys are left out.">
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => void exportAll()}>
             <Download /> Export backup
@@ -78,13 +92,12 @@ export function BackupCard({ onRestored }: { onRestored: (s: Settings) => void }
           />
         </div>
         {msg ? <Alert variant={msg.kind}>{msg.text}</Alert> : null}
-      </CardContent>
-    </Card>
+    </Part>
   );
 }
 
-/** Settings → Clear all data: every table, settings and keys, after a clear confirmation. */
-export function ClearDataCard({ onCleared }: { onCleared: () => void }) {
+/** Every table, settings and keys, after a clear confirmation. */
+function ClearData() {
   const [msg, setMsg] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   async function clearAll() {
@@ -95,15 +108,9 @@ export function ClearDataCard({ onCleared }: { onCleared: () => void }) {
     await browser.storage.session.clear();
     setMsg('Everything was deleted.');
     undoStore.forget();
-    onCleared();
   }
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Clear all data</CardTitle>
-        <CardDescription>Deletes everything ApplyMind stores in this browser, including API keys. Export a backup first.</CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+    <Part title="Clear all data" about="Deletes everything ApplyMind stores in this browser, including API keys. Export a backup first.">
         <Button variant="outline" className="self-start text-needs" onClick={() => setAsking(true)}>
           <Trash2 /> Clear all data
         </Button>
@@ -115,7 +122,6 @@ export function ClearDataCard({ onCleared }: { onCleared: () => void }) {
           </p>
           <p className="mt-2">Export a backup first if you may want it back.</p>
         </ConfirmDialog>
-      </CardContent>
-    </Card>
+    </Part>
   );
 }

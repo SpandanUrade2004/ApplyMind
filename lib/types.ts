@@ -225,6 +225,9 @@ export interface RequestLogEntry {
   task: PromptTaskId;
   promptVersion: string;
   promptText: string; // AFTER redaction
+  /** The form or job this was for (lib/sentLog.ts), and its name if known. Not part of what was sent. */
+  form?: string;
+  formName?: string;
   responseText: string;
   durationMs: number;
   ok: boolean;

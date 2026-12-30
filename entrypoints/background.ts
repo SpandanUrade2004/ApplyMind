@@ -48,6 +48,7 @@ import { draftContext, pinApplies, scoreFor, withJd } from '@/lib/jdUse';
 import { applyRewrites, defaultEntries, keepChoices, planRewrites, resumeFileName } from '@/lib/tailor';
 import { guessTrack } from '@/lib/validator';
 import { makeRedactor, removeCompany } from '@/lib/redact';
+import { formRef, pinRef, type FormRef } from '@/lib/sentLog';
 import { getSettings } from '@/lib/settings';
 import { siteKey } from '@/lib/sites';
 import type { Application } from '@/lib/types';
@@ -131,7 +132,7 @@ const breaker = new CircuitBreaker({
 /** At most 3 draft requests at once, across all tabs. */
 const draftSlots = createLimiter(DRAFT_CONCURRENCY);
 
-function startDraft(input: DraftOpenAnswersInput, ctx: { settings: Settings; identity: Profile['identity'] }) {
+function startDraft(input: DraftOpenAnswersInput, ctx: { settings: Settings; identity: Profile['identity']; about?: FormRef }) {
   return draftSlots(() => keepAlive(() => draftQuestion(input, ctx, { breaker })));
 }
 
@@ -157,6 +158,7 @@ function prefetchDrafts(
   profile: Profile,
   settings: Settings,
   context: DraftContext,
+  about: FormRef,
 ): void {
   if (tabId === undefined || !isConfigured(settings)) return;
   const open = knownOpenQuestions(fields, decisions).filter((f) => !prefetched.has(prefetchKey(tabId, f)));
@@ -169,7 +171,7 @@ function prefetchDrafts(
     const t = { autoFill: settings.autoFillThreshold, suggest: settings.suggestThreshold };
     return matchFromBank(open, decisions, vectors, await db.answers.toArray(), t).pastAnswers;
   }).catch(() => new Map<string, PastAnswer[]>());
-  const ctx = { settings, identity: profile.identity };
+  const ctx = { settings, identity: profile.identity, about };
   for (const f of open) {
     const key = prefetchKey(tabId, f);
     prefetched.set(key, past.then((p) => startDraft(draftInputFor(draftQuestionFor(f, p.get(f.fieldId)), profile, context), ctx)));
@@ -271,7 +273,7 @@ async function analysePinned(): Promise<PinResult> {
   }
   // The JD is public text; emails, phone numbers and links are removed all the same (section 9.2).
   const res = await keepAlive(() =>
-    runTask(extractJdPrompt, { text: pin.text.slice(0, JD_MAX_CHARS) }, { settings, identity: profile.identity, deps: { breaker } }),
+    runTask(extractJdPrompt, { text: pin.text.slice(0, JD_MAX_CHARS) }, { settings, identity: profile.identity, about: pinRef(pin), deps: { breaker } }),
   );
   const latest = await db.pinnedJd.get('current');
   if (!latest || latest.pinnedAt !== pin.pinnedAt) return { ok: false, error: 'Another JD was pinned meanwhile.' };
@@ -504,7 +506,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     const answers = await keepAlive(() =>
       Promise.all(
         plan.requests.map((input) =>
-          draftSlots(() => runTask(rewriteBulletPrompt, input, { settings, identity: profile.identity, deps: { breaker } })),
+          draftSlots(() => runTask(rewriteBulletPrompt, input, { settings, identity: profile.identity, about: pinRef(pin), deps: { breaker } })),
         ),
       ),
     );
@@ -548,7 +550,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     return { ok: true, identity, parsed: kept.output, dropped: kept.dropped };
   },
 
-  matchFields: async ({ fields, url, jd }, sender) => {
+  matchFields: async ({ fields, url, jd, job }, sender) => {
     const profile = await getProfile();
     if (!profile) return { ok: false, error: NO_PROFILE };
     const settings = await getSettings();
@@ -557,7 +559,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     const made = pinApplies(pinned, jd, url, Date.now());
     const resumeFile = made?.resumeVersionId ? resumeFileName(profile.identity.fullName, { company: made.company ?? '', role: made.role ?? '' }) : undefined;
     const decisions = matchByRules(fields, profile, { disabledFieldIds, ...(resumeFile ? { resumeFile } : {}) });
-    prefetchDrafts(sender.tab?.id, fields, decisions, profile, settings, draftContext(pinned, jd, url, Date.now()));
+    prefetchDrafts(sender.tab?.id, fields, decisions, profile, settings, draftContext(pinned, jd, url, Date.now()), formRef(sender.tab?.url ?? url, job));
     return { ok: true, decisions };
   },
 
@@ -574,7 +576,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     return { ok: true, decisions: bank.decisions, bankJob, ...(bank.notes.length ? { aiNote: bank.notes.join(' ') } : {}) };
   },
 
-  matchRest: async ({ fields, decisions: before, url, jd, bankJob }, sender) => {
+  matchRest: async ({ fields, decisions: before, url, jd, job, bankJob }, sender) => {
     const profile = await getProfile();
     if (!profile) return { ok: false, error: NO_PROFILE };
     const settings = await getSettings();
@@ -600,7 +602,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     const q = plan.drafts?.questions.length ?? 0;
     await setStage(tabId, `${done} field${done === 1 ? '' : 's'} matched locally → ${n ? `Classifying ${n} field${n === 1 ? '' : 's'}` : ''}${n && q ? ' and ' : ''}${q ? `drafting ${q} answer${q === 1 ? '' : 's'}` : ''}…`);
 
-    const ctx = { settings, identity: profile.identity };
+    const ctx = { settings, identity: profile.identity, about: formRef(sender.tab?.url ?? url, job) };
     const step = await runAiStep(fields, decisions, plan, profile, settings, {
       classify: (input) => keepAlive(() => runTask(classifyFieldsPrompt, input, { ...ctx, timeoutMs: CLASSIFY_TIMEOUT_MS, deps: { breaker } })),
       answer: (input) => keepAlive(() => runTask(answerFromFactsPrompt, input, { ...ctx, timeoutMs: CLASSIFY_TIMEOUT_MS, deps: { breaker } })),
@@ -682,7 +684,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
     const jd = longestJd(await readJdIn(tabId).catch(() => []))?.jd?.text;
     const context = draftContext(await db.pinnedJd.get('current'), jd, state.url, Date.now());
     const question = draftQuestionFor({ fieldId, kind: 'textarea', label: item.label, required: false, currentValue: '', ...(item.maxLength ? { maxLength: item.maxLength } : {}) });
-    const res = await startDraft(draftInputFor({ ...question, ...(current ? { current, change } : {}) }, profile, context), { settings, identity: profile.identity });
+    const res = await startDraft(draftInputFor({ ...question, ...(current ? { current, change } : {}) }, profile, context), { settings, identity: profile.identity, about: formRef(state.url, state) });
     if (!res.ok) return { ok: false, error: res.detail ? `The new draft was not used: ${res.detail}. Your text is unchanged.` : res.error };
     const draft = res.output.drafts[0];
     if (!draft?.text.trim() || draft.confidence <= 0) return { ok: false, error: 'Your profile says too little about this for a draft. Your text is unchanged.' };

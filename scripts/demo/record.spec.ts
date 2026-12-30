@@ -162,7 +162,7 @@ test('record the demo', async ({ context, extPage, extensionId }, info) => {
       })),
     },
   }));
-  await extPage.evaluate(() => (location.hash = '#/settings'));
+  await extPage.evaluate(() => (location.hash = '#/settings/data'));
   await extPage.getByLabel('Backup file').setInputFiles(file2);
   await expect(extPage.getByText('Restored')).toBeVisible();
   await extPage.evaluate(() => (location.hash = '#/insights'));

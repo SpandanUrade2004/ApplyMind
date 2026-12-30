@@ -179,8 +179,8 @@ function Details({ app, now, focusDate }: { app: Application; now: number; focus
                   <Download /> Download PDF
                 </Button>
               ) : null}
-              <a href="#/resumes" className="text-primary underline underline-offset-2">
-                All resumes
+              <a href={`#/resumes/${resume.id}`} className="text-primary underline underline-offset-2">
+                In Resumes
               </a>
             </span>
           </div>

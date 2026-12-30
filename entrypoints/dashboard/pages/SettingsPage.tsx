@@ -1,19 +1,117 @@
-// Settings (section 13.7). Week 1: provider, model, key, thresholds, toggles, Test connection, privacy notes.
-// Backup export / restore and Clear all data are in BackupCard.
-import { useEffect, useState } from 'react';
-import { Eye, EyeOff, Loader2, PlugZap, Save } from 'lucide-react';
+// Settings (section 13.8): AI, Matching, Appearance, Sites and Data. All but AI apply as soon as they are changed.
+import { useState, type ReactNode } from 'react';
+import { SECTION_GRID, SectionHead, SectionNav } from '@/components/Sections';
 import { Button } from '@/components/ui/button';
-import { Alert, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Field, Input, Segmented, Select, Switch } from '@/components/ui/form';
-import { browser } from 'wxt/browser';
-import { DEFAULT_CUSTOM_BASE_URL, KEY_OPTIONAL_PROVIDERS, PROVIDER_LABELS, PROVIDER_MODEL_HINTS, type ProviderId } from '@/lib/constants';
-import { checkCustomBaseUrl } from '@/lib/customServer';
-import { sendMessage, type TestConnectionResult } from '@/lib/messages';
-import { providersWithKey, switchProvider } from '@/lib/providerSetup';
-import { getSettings, saveSettings } from '@/lib/settings';
+import { Loading } from '@/components/ui/feedback';
+import { Field, Input, Segmented, Switch } from '@/components/ui/form';
+import { APP_NAME, DEFAULT_THRESHOLDS } from '@/lib/constants';
+import { aiReady, saveSettings, toggleSite } from '@/lib/settings';
+import { SETTINGS_SECTIONS, type SettingsSectionId } from '@/lib/settingsSections';
+import { siteFromInput } from '@/lib/sites';
 import { applyTheme } from '@/lib/theme';
 import type { Settings, Theme } from '@/lib/types';
-import { BackupCard, ClearDataCard } from './BackupCard';
+import { useSettings } from '../useSettings';
+import { AiSettings } from './AiSettings';
+import { DataSettings } from './DataSettings';
+
+const VIEWS: Record<SettingsSectionId, (p: { stored: Settings }) => ReactNode> = { ai: AiSettings, matching: Matching, appearance: Appearance, sites: Sites, data: DataSettings };
+
+export function SettingsPage({ itemId }: { itemId?: string }) {
+  const stored = useSettings();
+  const section = SETTINGS_SECTIONS.find((s) => s.id === itemId)?.id ?? 'ai';
+  if (!stored) return <Loading />;
+  const View = VIEWS[section];
+  return (
+    <div className="flex flex-col gap-5">
+      <h1 className="text-2xl font-semibold">Settings</h1>
+      <div className={SECTION_GRID}>
+        <SectionNav
+          label="Settings sections"
+          current={section}
+          items={SETTINGS_SECTIONS.map((s) => ({ id: s.id, label: s.label, href: `#/settings/${s.id}`, ...(s.id === 'ai' && !aiReady(stored) ? { aside: <span className="text-xs font-normal text-muted-foreground">Not set up</span> } : {}) }))}
+        />
+        <div className="flex min-w-0 flex-col gap-5">
+          <View key={section} stored={stored} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type ThresholdKey = 'autoFillThreshold' | 'suggestThreshold' | 'llmConfidenceThreshold';
+const DEFAULTS: Record<ThresholdKey, number> = { autoFillThreshold: DEFAULT_THRESHOLDS.autoFill, suggestThreshold: DEFAULT_THRESHOLDS.suggest, llmConfidenceThreshold: DEFAULT_THRESHOLDS.llmConfidence };
+const THRESHOLDS: Array<[ThresholdKey, string, string]> = [
+  ['autoFillThreshold', 'Fill a saved answer', 'From this similarity on, it is filled in green.'],
+  ['suggestThreshold', 'Suggest a saved answer', 'Less similar than that, but from here on: filled in yellow for you to check.'],
+  ['llmConfidenceThreshold', 'Trust the AI', 'When it is less sure than this, the answer is left for you to check.'],
+];
+
+function Matching({ stored }: { stored: Settings }) {
+  /** What is typed but cannot be used yet. */
+  const [typed, setTyped] = useState<Partial<Record<ThresholdKey, string>>>({});
+  const problemWith = (key: ThresholdKey, text: string): string | undefined => {
+    const n = Number(text);
+    if (text.trim() === '' || !(n >= 0 && n <= 1)) return 'Enter a number from 0 to 1.';
+    if (key === 'suggestThreshold' && n > stored.autoFillThreshold) return `Keep this at or below ${stored.autoFillThreshold}.`;
+    if (key === 'autoFillThreshold' && n < stored.suggestThreshold) return `Keep this at or above ${stored.suggestThreshold}.`;
+    return undefined;
+  };
+  const change = (key: ThresholdKey, text: string) => {
+    setTyped((t) => ({ ...t, [key]: text }));
+    if (!problemWith(key, text)) void saveSettings({ [key]: Number(text) });
+  };
+  const isDefault = THRESHOLDS.every(([k]) => stored[k] === DEFAULTS[k]) && THRESHOLDS.every(([k]) => typed[k] === undefined || Number(typed[k]) === DEFAULTS[k]);
+  return (
+    <>
+      <SectionHead title="Matching">How sure {APP_NAME} has to be, from 0 to 1. Lower fills more and is wrong more often.</SectionHead>
+      <div className="grid gap-4 sm:grid-cols-3">
+        {THRESHOLDS.map(([key, label, hint]) => {
+          const text = typed[key] ?? String(stored[key]);
+          return (
+            <Field key={key} label={label} hint={hint} problem={problemWith(key, text)}>
+              <Input
+                type="number"
+                min={0}
+                max={1}
+                step={0.01}
+                value={text}
+                onChange={(e) => change(key, e.target.value)}
+                // A value that cannot be used is not kept: the stored one shows again.
+                onBlur={() => setTyped((t) => ({ ...t, [key]: undefined }))}
+              />
+            </Field>
+          );
+        })}
+      </div>
+      <div>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={isDefault}
+          onClick={() => {
+            setTyped({});
+            void saveSettings(DEFAULTS);
+          }}
+        >
+          Use the recommended values
+        </Button>
+      </div>
+      <div className="border-t pt-5">
+        <Switch
+          className="items-start"
+          checked={stored.assistMode}
+          onChange={(e) => void saveSettings({ assistMode: e.target.checked })}
+          label={
+            <>
+              <span className="font-medium">Offer to fill new questions</span>
+              <span className="block text-xs text-muted-foreground">After your first Fill on a form, a small button appears next to questions that show up later.</span>
+            </>
+          }
+        />
+      </div>
+    </>
+  );
+}
 
 const THEMES = [
   { value: 'system', label: 'Same as system' },
@@ -21,261 +119,82 @@ const THEMES = [
   { value: 'dark', label: 'Dark' },
 ] as const;
 
-export function SettingsPage() {
-  const [s, setS] = useState<Settings | null>(null);
-  const [showKey, setShowKey] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [testing, setTesting] = useState(false);
-  const [test, setTest] = useState<TestConnectionResult | null>(null);
-
-  useEffect(() => {
-    void getSettings().then(setS);
-  }, []);
-
-  if (!s) return null;
-
-  const update = <K extends keyof Settings>(key: K, value: Settings[K]) => {
-    setS({ ...s, [key]: value });
-    setSaved(false);
-    setTest(null);
-  };
-
-  /** Applies and saves at once: it does not wait for the Save button, and leaves other unsaved edits alone. */
-  const changeTheme = (theme: Theme) => {
-    setS({ ...s, theme });
-    applyTheme(theme);
-    void saveSettings({ theme });
-  };
-
-  const withKey = providersWithKey(s);
-
-  /** Restores the key, model and fallback saved for that provider; what was typed for the old one is kept. */
-  const changeProvider = (p: ProviderId) => {
-    setS(switchProvider(s, p));
-    setSaved(false);
-    setTest(null);
-  };
-
-  async function save(): Promise<boolean> {
-    try {
-      if (s!.provider === 'custom') {
-        const check = checkCustomBaseUrl(s!.customBaseUrl);
-        if (!check.ok) {
-          setSaveError(check.error);
-          return false;
-        }
-        // Servers that are not on this machine need the user's OK for their host (asked during this click).
-        if (check.needsPermission && !(await browser.permissions.request({ origins: [check.origin] }))) {
-          setSaveError(`ApplyMind needs permission to reach ${check.origin.replace('/*', '')} to use this server.`);
-          return false;
-        }
-      }
-      setS(
-        await saveSettings({
-          ...s!,
-          model: s!.model.trim(),
-          fallbackModel: s!.fallbackModel?.trim() || undefined,
-          apiKey: s!.apiKey.trim(),
-          customBaseUrl: s!.customBaseUrl?.trim() || DEFAULT_CUSTOM_BASE_URL,
-        }),
-      );
-      setSaved(true);
-      setSaveError(null);
-      return true;
-    } catch (e) {
-      setSaveError(`Could not save: ${(e as Error).message}`);
-      return false;
-    }
-  }
-
-  async function runTest() {
-    setTesting(true);
-    setTest(null);
-    try {
-      if (await save()) setTest(await sendMessage('testConnection'));
-    } catch (e) {
-      setTest({ ok: false, error: `The extension background did not answer: ${(e as Error).message}` });
-    } finally {
-      setTesting(false);
-    }
-  }
-
-  const threshold = (key: 'autoFillThreshold' | 'suggestThreshold' | 'llmConfidenceThreshold', label: string, hint: string) => (
-    <Field label={label} hint={hint}>
-      <Input
-        type="number"
-        min={0}
-        max={1}
-        step={0.01}
-        value={s[key]}
-        onChange={(e) => update(key, Number(e.target.value))}
-      />
-    </Field>
-  );
-
+function Appearance({ stored }: { stored: Settings }) {
+  // Shown as picked at once, not after it was stored.
+  const [theme, setTheme] = useState(stored.theme);
   return (
-    <div className="flex flex-col gap-6">
-      <h1 className="text-2xl font-semibold">Settings</h1>
+    <>
+      <SectionHead title="Appearance">For the dashboard, side panel and popup.</SectionHead>
+      <Segmented<Theme>
+        label="Theme"
+        options={THEMES}
+        value={theme}
+        onChange={(next) => {
+          setTheme(next);
+          applyTheme(next);
+          void saveSettings({ theme: next });
+        }}
+      />
+    </>
+  );
+}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Appearance</CardTitle>
-          <CardDescription>For the dashboard, side panel and popup. Applies right away.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Segmented<Theme> label="Theme" options={THEMES} value={s.theme} onChange={changeTheme} />
-        </CardContent>
-      </Card>
+const WORKS_ON = 'Internshala, Google Forms, Greenhouse, Lever and Ashby';
 
-      <Card>
-        <CardHeader>
-          <CardTitle>AI provider</CardTitle>
-          <CardDescription>
-            Your key runs small fixed prompts only. Identity details (name, email, phone, address, links) are never sent.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2">
-          <Field label="Provider">
-            <Select value={s.provider} onChange={(e) => changeProvider(e.target.value as ProviderId)}>
-              {(Object.keys(PROVIDER_LABELS) as ProviderId[]).map((p) => (
-                <option key={p} value={p}>
-                  {PROVIDER_LABELS[p]}
-                  {withKey.has(p) ? ' (key saved)' : ''}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          {s.provider === 'custom' ? (
-            <Field
-              label="Base URL"
-              className="sm:col-span-2"
-              hint="An OpenAI-compatible server such as FreeLLMAPI, Ollama (http://localhost:11434/v1) or LM Studio (http://localhost:1234/v1). Servers on this computer need no extra permission; others ask once when you save."
-            >
-              <Input
-                value={s.customBaseUrl ?? DEFAULT_CUSTOM_BASE_URL}
-                onChange={(e) => update('customBaseUrl', e.target.value)}
-                placeholder={DEFAULT_CUSTOM_BASE_URL}
-                spellCheck={false}
-              />
-            </Field>
-          ) : null}
-          <Field
-            label="Model id"
-            hint={`Use a stable, non-thinking model. Avoid preview models and 'auto'. ${
-              s.provider === 'custom' ? '' : `A fast, cheap one works best — ${PROVIDER_MODEL_HINTS[s.provider]}.`
-            }`}
-          >
-            <Input value={s.model} onChange={(e) => update('model', e.target.value)} placeholder="model id" />
-          </Field>
-          <Field
-            label="Fallback model ids (optional)"
-            className="sm:col-span-2"
-            hint="Same provider and key, separated by commas, tried in order. Used when the main model is busy, and for drafts when it has not started answering within 5 s. A model that fails 3 times in 10 minutes is skipped for 15 minutes."
-          >
-            <Input value={s.fallbackModel ?? ''} onChange={(e) => update('fallbackModel', e.target.value)} placeholder="e.g. a stable Flash-Lite model id, then another" />
-          </Field>
-          <Field
-            label={KEY_OPTIONAL_PROVIDERS.has(s.provider) ? 'API key (optional)' : 'API key'}
-            className="sm:col-span-2"
-            hint="Stored only in this browser (chrome.storage.local), one per provider — switching providers brings back that provider's key. Set a spending limit on the key at your provider."
-          >
-            <div className="flex gap-2">
-              <Input
-                type={showKey ? 'text' : 'password'}
-                value={s.apiKey}
-                onChange={(e) => update('apiKey', e.target.value)}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={KEY_OPTIONAL_PROVIDERS.has(s.provider) ? 'leave empty if your server needs no key' : 'paste your key'}
-              />
-              <Button variant="outline" size="icon" onClick={() => setShowKey(!showKey)} aria-label={showKey ? 'Hide key' : 'Show key'}>
-                {showKey ? <EyeOff /> : <Eye />}
-              </Button>
-            </div>
-          </Field>
-          {s.provider === 'openrouter' ? (
-            <Switch
-              className="sm:col-span-2"
-              checked={s.zdrOnly}
-              onChange={(e) => update('zdrOnly', e.target.checked)}
-              label="Only use OpenRouter providers that do not store or train on prompts (zero data retention)"
-            />
-          ) : null}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Matching</CardTitle>
-          <CardDescription>Similarity and confidence cut-offs (0–1).</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-3">
-          {threshold('autoFillThreshold', 'Auto-fill from answer bank', 'At or above: filled (green).')}
-          {threshold('suggestThreshold', 'Suggest from answer bank', 'Between this and auto-fill: suggestion (yellow).')}
-          {threshold('llmConfidenceThreshold', 'AI confidence', 'Below: highlighted for you to check.')}
-          <Switch
-            className="sm:col-span-3"
-            checked={s.assistMode}
-            onChange={(e) => update('assistMode', e.target.checked)}
-            label="Offer to fill new questions as they appear (after your first Fill on a form)"
-          />
-        </CardContent>
-      </Card>
-
-      <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={() => void save()}>
-          <Save /> Save
-        </Button>
-        <Button variant="outline" onClick={() => void runTest()} disabled={testing}>
-          {testing ? <Loader2 className="animate-spin" /> : <PlugZap />} Test connection
-        </Button>
-        {saved && !test ? <span className="text-sm text-muted-foreground">Saved.</span> : null}
-      </div>
-      {saveError ? <Alert variant="error">{saveError}</Alert> : null}
-      {test ? (
-        test.ok ? (
-          <Alert variant="success">
-            Connected. The model replied “{test.reply}” in {(test.durationMs / 1000).toFixed(1)} s.
-          </Alert>
+function Sites({ stored }: { stored: Settings }) {
+  const [text, setText] = useState('');
+  const [problem, setProblem] = useState<string>();
+  const off = Object.keys(stored.disabledFields).filter((s) => stored.disabledFields[s]!.includes('*')).sort();
+  function add() {
+    const site = siteFromInput(text);
+    if (!site) return setProblem('Enter an address like jobs.example.com.');
+    if (off.includes(site)) return setProblem(`${site} is off already.`);
+    setText('');
+    void toggleSite(site);
+  }
+  return (
+    <>
+      <SectionHead title="Sites">
+        Made for {WORKS_ON}. On any other site it works too, once you click Fill. It never fills anything before you click.
+      </SectionHead>
+      <section aria-label="Turned off" className="flex flex-col gap-3">
+        <h3 className="font-medium">Turned off on</h3>
+        {off.length ? (
+          <ul className="divide-y border-y">
+            {off.map((site) => (
+              <li key={site} className="flex items-center justify-between gap-3 py-2">
+                <span className="min-w-0 break-words">{site}</span>
+                <Button size="sm" variant="outline" aria-label={`Turn on for ${site}`} onClick={() => void toggleSite(site)}>
+                  Turn on
+                </Button>
+              </li>
+            ))}
+          </ul>
         ) : (
-          <Alert variant="error">{test.error}</Alert>
-        )
-      ) : null}
-
-      <BackupCard
-        onRestored={(next) => {
-          setS(next);
-          setSaved(false);
-          setTest(null);
-        }}
-      />
-
-      <ClearDataCard
-        onCleared={() => {
-          void getSettings().then(setS);
-          setSaved(false);
-          setTest(null);
-        }}
-      />
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Privacy notes</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-2 text-sm text-muted-foreground">
-          <p>
-            Gemini free tier: Google may use prompts to improve its products and humans may review them. Use a paid tier
-            for real applications.
-          </p>
-          <p>OpenRouter: turn on zero data retention above.</p>
-          <p>Every request is listed under “What was sent”, exactly as sent (after redaction).</p>
-          <p>
-            The key is stored unencrypted in this browser profile. It is safe from websites but not from malware on this
-            computer.
-          </p>
-        </CardContent>
-      </Card>
-    </div>
+          <p className="border-y py-3 text-muted-foreground">No sites. You can turn one off here, or in the side panel while you are on it.</p>
+        )}
+        <form
+          className="flex items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            add();
+          }}
+        >
+          <Field label="Turn off on a site" problem={problem} className="w-full max-w-sm">
+            <Input
+              value={text}
+              placeholder="jobs.example.com"
+              onChange={(e) => {
+                setText(e.target.value);
+                setProblem(undefined);
+              }}
+            />
+          </Field>
+          <Button type="submit" variant="outline" className={problem ? 'mb-5.5' : ''}>
+            Turn off
+          </Button>
+        </form>
+      </section>
+    </>
   );
 }

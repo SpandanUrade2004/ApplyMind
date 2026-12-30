@@ -28,7 +28,7 @@ const APPS = [
 async function restore(page: Page, info: TestInfo, applications: object[], profile: object[] = []): Promise<void> {
   const file = info.outputPath('seed.json');
   writeFileSync(file, JSON.stringify({ format: 'applymind-backup', version: 1, exportedAt: new Date().toISOString(), settings: {}, tables: { applications, profile } }));
-  await go(page, 'settings');
+  await go(page, 'settings/data');
   await page.getByLabel('Backup file').setInputFiles(file);
   await expect(page.getByText('Restored')).toBeVisible();
 }
@@ -155,9 +155,10 @@ test('Tracker: five columns, drawer, follow-ups', async ({ extPage: page }, info
 test('Tracker: add by hand, and the board', async ({ extPage: page }, info) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await restore(page, info, APPS);
-  await go(page, 'tracker');
+  await go(page, 'insights');
   const fillTime = page.getByRole('region', { name: 'Your fill time' });
-  await expect(fillTime).toContainText('6 / 10');
+  await expect(fillTime).toContainText('You have 6.');
+  await go(page, 'tracker');
 
   await page.getByRole('button', { name: 'Add an application' }).click();
   const dialog = page.getByRole('dialog', { name: 'Add an application' });
@@ -176,8 +177,13 @@ test('Tracker: add by hand, and the board', async ({ extPage: page }, info) => {
   const wayne = page.locator('tbody tr', { hasText: 'Wayne' });
   await expect(wayne).toContainText('Referral');
   await expect(wayne).toContainText('Added by hand');
-  await expect(fillTime).toContainText('6 / 10');
+
+  // It counts in the totals, not in the fill time.
+  await go(page, 'insights');
+  await expect(page.getByRole('region', { name: 'So far' })).toContainText('Applications7');
+  await expect(fillTime).toContainText('You have 6.');
   await expect(fillTime).toContainText('4 min 0 s');
+  await go(page, 'tracker');
 
   // The board: closed statuses are folded, and a card can still be dropped on them.
   await page.getByRole('radio', { name: 'Kanban' }).check();

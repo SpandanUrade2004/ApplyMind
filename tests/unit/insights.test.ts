@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { headline, missingSkills, perWeek, responseRates, weekStart } from '@/lib/insights';
+import { headline, missingSkills, perWeek, responseRates, weekStart, whatChanged } from '@/lib/insights';
+import { mvpGate } from '@/lib/metrics';
 import type { Application, ResumeVersion } from '@/lib/types';
 
 const now = new Date(2026, 11, 23, 15).getTime(); // a Wednesday
@@ -27,10 +28,50 @@ describe('insights', () => {
     expect(missingSkills([version('1', 'Acme', ['ML', 'Docker']), version('2', 'Acme', ['ML']), version('3', 'Beta', ['Machine Learning'], 2)])).toEqual([{ name: 'ML', jobs: 2 }, { name: 'Docker', jobs: 1 }]);
   });
   it('applications added by hand count, but not in the fill time', () => {
-    const h = headline([app({}), app({ manual: true, status: 'interview', fieldsTotal: 0, fieldsAutoFilled: 0, fieldsUserEdited: 0, fillDurationSec: 0 })]);
-    expect(h).toEqual({ applications: 2, responses: 1, medianSec: 100, autoFill: 0.5 });
+    const apps = [app({}), app({ manual: true, status: 'interview', fieldsTotal: 0, fieldsAutoFilled: 0, fieldsUserEdited: 0, fillDurationSec: 0 })];
+    expect(headline(apps)).toEqual({ applications: 2, responses: 1 });
+    expect(mvpGate(apps)).toMatchObject({ applications: 1, medianSec: 100, autoFillRate: 0.5 });
   });
   it('headline copes with no applications', () => {
-    expect(headline([])).toEqual({ applications: 0, responses: 0, medianSec: undefined, autoFill: undefined });
+    expect(headline([])).toEqual({ applications: 0, responses: 0 });
+    expect(mvpGate([])).toEqual({ applications: 0, passed: false });
+  });
+});
+
+describe('what changed', () => {
+  const many = (n: number, over: Partial<Application>) => Array.from({ length: n }, () => app(over));
+  const text = (apps: Application[], versions: ResumeVersion[] = []) => whatChanged(apps, versions, now).map((c) => `${c.trend ?? '-'} ${c.text}`);
+
+  it('compares four weeks with the four before', () => {
+    const recent = many(5, { appliedOn: now - 3 * day, fillDurationSec: 200, fieldsAutoFilled: 8 });
+    const before = many(3, { appliedOn: now - 40 * day, fillDurationSec: 290, fieldsAutoFilled: 6 });
+    expect(text([...recent, ...before])).toEqual([
+      'up You sent 5 applications in the last 4 weeks, 2 more than in the 4 weeks before.',
+      'down Your median fill time was 3 min 20 s, 1 min 30 s faster than before.',
+      'up ApplyMind filled 80% of the fields, up from 60%.',
+    ]);
+  });
+
+  it('makes no comparison it cannot back up', () => {
+    // First weeks of use, and too few forms for a trend.
+    expect(text(many(1, {}))).toEqual(['- You sent 1 application in the last 4 weeks.']);
+    expect(text([...many(4, {}), ...many(2, { appliedOn: now - 40 * day, fillDurationSec: 900 })]).slice(1)).toEqual([
+      '- Your median fill time was 1 min 40 s.',
+      '- ApplyMind filled 50% of the fields.',
+    ]);
+    expect(text(many(2, { appliedOn: now - 40 * day }))).toEqual(['down You sent no applications in the last 4 weeks, 2 fewer than in the 4 weeks before.']);
+  });
+
+  it('counts an application the first time it moves forward, and only with a known date', () => {
+    const history = (at: number) => ({ appliedOn: now - 100 * day, statusHistory: [{ status: 'applied' as const, at: 1 }, { status: 'interview' as const, at }, { status: 'offer' as const, at: now }] });
+    expect(text([app(history(now - 2 * day)), app(history(now - 90 * day)), app(history(0)), app({ appliedOn: now - 100 * day, status: 'offer' })])).toContain(
+      '- 2 applications reached an assessment, interview or offer in that time.',
+    );
+  });
+
+  it('names the skill asked for most, from two jobs on', () => {
+    const versions = [version('1', 'Acme', ['Docker', 'Go'], now - day), version('2', 'Beta', ['Docker'], now - day), version('3', 'Old', ['Go'], now - 60 * day)];
+    expect(text([], versions).at(-1)).toBe('- Docker was missing most often: 2 jobs you made a resume for asked for it.');
+    expect(text([], versions.slice(1))).toHaveLength(1);
   });
 });

@@ -14,6 +14,7 @@ import {
 } from './llm';
 import { draftOpenAnswersPrompt as spec, inventedClaims, type DraftOpenAnswersInput, type DraftOpenAnswersOutput } from './prompts/draft_open_answers';
 import { assertNoPII, makeRedactor } from './redact';
+import type { FormRef } from './sentLog';
 import type { Profile, Settings } from './types';
 
 export const DRAFT_TIMING = { hedgeMs: 5_000, idleMs: 10_000, capMs: 60_000 };
@@ -44,7 +45,7 @@ type AttemptEnd =
 /** Drafts one open question. `input.questions` must hold exactly one question. */
 export async function draftQuestion(
   input: DraftOpenAnswersInput,
-  ctx: { settings: Settings; identity: Profile['identity'] },
+  ctx: { settings: Settings; identity: Profile['identity']; /** For the log only. */ about?: FormRef },
   deps: DraftDeps = {},
 ): Promise<TaskResult<DraftOpenAnswersOutput>> {
   const { settings, identity } = ctx;
@@ -194,6 +195,7 @@ export async function draftQuestion(
           durationMs: now() - started,
           ok: false,
           attempt: id,
+          ...ctx.about,
           ...(firstChunkMs !== undefined ? { firstChunkMs } : {}),
           ...extra,
         });

@@ -1,7 +1,6 @@
 // Home (section 13.1): what to do today, what the profile is missing, and the latest applications.
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { browser } from 'wxt/browser';
 import { Check, CheckCircle2, Circle } from 'lucide-react';
 import { SentStrip } from '@/components/FormStrip';
 import { Button } from '@/components/ui/button';
@@ -11,32 +10,22 @@ import { db, getProfile } from '@/lib/db';
 import { profilePathLabel, statusLabel } from '@/lib/labels';
 import { measured } from '@/lib/metrics';
 import { findProfileTodos, sectionOf } from '@/lib/profile';
-import { aiReady, getSettings } from '@/lib/settings';
+import { aiReady } from '@/lib/settings';
 import type { Application } from '@/lib/types';
 import { changeFollowUp } from '@/lib/undo';
 import { appHref, useNow } from '../appActions';
+import { useSettings } from '../useSettings';
 
 const RECENT = 5;
 const TODOS_SHOWN = 4;
 const link = 'text-primary underline underline-offset-2';
 
-function useAiReady(): boolean | undefined {
-  const [ready, setReady] = useState<boolean>();
-  useEffect(() => {
-    const read = () => void getSettings().then((s) => setReady(aiReady(s)));
-    read();
-    browser.storage.onChanged.addListener(read);
-    return () => browser.storage.onChanged.removeListener(read);
-  }, []);
-  return ready;
-}
-
 export function HomePage() {
   const now = useNow();
-  const ai = useAiReady();
+  const settings = useSettings();
   const profile = useLiveQuery(async () => (await getProfile()) ?? null, []);
   const apps = useLiveQuery(() => db.applications.orderBy('appliedOn').reverse().toArray(), []);
-  if (profile === undefined || !apps || ai === undefined) return <Loading />;
+  if (profile === undefined || !apps || !settings) return <Loading />;
 
   const filledOne = measured(apps).length > 0;
   const due = dueFollowUps(apps, now);
@@ -53,7 +42,7 @@ export function HomePage() {
             <Step done={!!profile} title="Add your profile" action={{ href: '#/profile', text: 'Add your profile' }}>
               Forms are filled from it. Import your resume PDF or type it in.
             </Step>
-            <Step done={ai} title="Set up AI (optional)" action={{ href: '#/settings', text: 'Open Settings' }}>
+            <Step done={aiReady(settings)} title="Set up AI (optional)" action={{ href: '#/settings', text: 'Open Settings' }}>
               With your own key, unknown questions are sorted and written answers are drafted.
             </Step>
             <Step done={filledOne} title="Fill a first form">

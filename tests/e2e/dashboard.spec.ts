@@ -25,7 +25,7 @@ test('Tracker views and Answer bank editing', async ({ extPage }, info) => {
       },
     }),
   );
-  await extPage.evaluate(() => (location.hash = '#/settings'));
+  await extPage.evaluate(() => (location.hash = '#/settings/data'));
   await extPage.getByLabel('Backup file').setInputFiles(file);
   await expect(extPage.getByText('Restored')).toBeVisible();
 
