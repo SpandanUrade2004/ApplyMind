@@ -1,6 +1,8 @@
 // Resume import (section 11, v2): identity is read locally with regexes, the rest comes from parse_resume and is
-// merged into the profile without overwriting anything the user already has. Pure; unit-tested.
+// offered item by item, without overwriting anything the user already has. Pure; unit-tested.
 import { normalizeLabel } from './fieldTypes';
+import { educationLevelLabel, monthYear } from './labels';
+import type { SectionId } from './profile';
 import type { ParseResumeOutput } from './prompts/parse_resume';
 import type { Profile } from './types';
 import { newId } from './utils';
@@ -59,94 +61,149 @@ export function identityForRedaction(profile: Profile | undefined, found: FoundI
   };
 }
 
-export interface MergeReport {
-  profile: Profile;
-  added: { identity: number; education: number; experience: number; projects: number; skills: number; certifications: number; languages: number };
-}
-
 const key = (...parts: Array<string | undefined>) => parts.map((p) => normalizeLabel(p ?? '')).join('|');
 const isEmpty = (v: string | undefined) => !v?.trim() || /\bTODO\b/.test(v);
 const ym = (v: string | null) => (v && /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : undefined);
 
-/** Adds what the profile does not have yet; never changes existing entries or filled identity fields. */
-export function mergeResume(profile: Profile, found: FoundIdentity, parsed: ParseResumeOutput): MergeReport {
-  const added = { identity: 0, education: 0, experience: 0, projects: 0, skills: 0, certifications: 0, languages: 0 };
-  const identity = { ...profile.identity };
-  for (const [k, v] of Object.entries(found) as Array<[keyof FoundIdentity, string]>) {
-    if (v && isEmpty(identity[k])) {
-      identity[k] = v;
-      added.identity++;
-    }
+/** One thing the resume has and the profile does not. The user picks which of them are added. */
+export interface ResumeItem {
+  key: string;
+  section: SectionId;
+  title: string;
+  detail?: string;
+  /** Bullets, shown in full. */
+  lines?: string[];
+  /** What the resume did not say and the user has to add. */
+  missing?: string;
+  apply: (p: Profile) => Profile;
+}
+
+const CONTACT: Array<[Exclude<keyof FoundIdentity, 'fullName' | 'firstName' | 'lastName'>, string]> = [
+  ['email', 'Email'],
+  ['phone', 'Phone'],
+  ['linkedin', 'LinkedIn'],
+  ['github', 'GitHub'],
+  ['portfolio', 'Website'],
+];
+
+/**
+ * What the resume would add. Existing entries and filled contact details are never changed. `known`: how many things
+ * in the resume the profile already has.
+ */
+export function resumeItems(profile: Profile, found: FoundIdentity, parsed: ParseResumeOutput): { items: ResumeItem[]; known: number } {
+  const items: ResumeItem[] = [];
+  let known = 0;
+  // Each item is applied here too, so something the resume lists twice is offered once.
+  let p = profile;
+  const add = (item: Omit<ResumeItem, 'key'>) => {
+    items.push({ ...item, key: `${item.section}:${items.length}` });
+    p = item.apply(p);
+  };
+
+  const names = (['fullName', 'firstName', 'lastName'] as const).filter((k) => found[k] && isEmpty(p.identity[k]));
+  if (names.length) {
+    const patch = Object.fromEntries(names.map((k) => [k, found[k]!]));
+    add({ section: 'contact', title: 'Name', detail: found.fullName ?? '', apply: (x) => ({ ...x, identity: { ...x.identity, ...patch } }) });
+  } else if (found.fullName) known++;
+  for (const [k, title] of CONTACT) {
+    const value = found[k];
+    if (!value) continue;
+    if (!isEmpty(p.identity[k])) known++;
+    else add({ section: 'contact', title, detail: value, apply: (x) => ({ ...x, identity: { ...x.identity, [k]: value } }) });
   }
 
-  const education = [...profile.education];
   for (const e of parsed.education) {
-    if (education.some((x) => x.level === e.level) || e.endYear === null) continue;
-    education.push({
+    if (p.education.some((x) => x.level === e.level)) {
+      known++;
+      continue;
+    }
+    const cgpa = e.scoreKind === 'cgpa' || !e.scoreKind;
+    const entry: Profile['education'][number] = {
       level: e.level,
       institution: e.institution,
       ...(e.board ? { board: e.board } : {}),
       ...(e.degree ? { degree: e.degree } : {}),
       ...(e.branch ? { branch: e.branch } : {}),
       ...(e.startYear !== null ? { startYear: e.startYear } : {}),
-      endYear: e.endYear,
-      score: { kind: e.scoreKind ?? 'cgpa', value: e.scoreValue ?? 0, outOf: e.scoreOutOf ?? (e.scoreKind === 'cgpa' || !e.scoreKind ? 10 : 100) },
+      endYear: e.endYear ?? 0,
+      score: { kind: e.scoreKind ?? 'cgpa', value: e.scoreValue ?? 0, outOf: e.scoreOutOf || (cgpa ? 10 : 100) },
+    };
+    const missing = [e.endYear === null && 'the end year', !e.scoreValue && 'the score'].filter(Boolean).join(' and ');
+    const years = [e.startYear, e.endYear].filter(Boolean).join(' to ');
+    const score = e.scoreValue ? (entry.score.kind === 'percentage' ? `${e.scoreValue}%` : `${cgpa ? 'CGPA ' : ''}${e.scoreValue} of ${entry.score.outOf}`) : '';
+    add({
+      section: 'education',
+      title: [e.degree, e.branch].filter(Boolean).join(', ') || educationLevelLabel(e.level),
+      detail: [e.institution, years, score].filter(Boolean).join(' · '),
+      ...(missing ? { missing } : {}),
+      apply: (x) => ({ ...x, education: [...x.education, entry] }),
     });
-    added.education++;
   }
 
-  const experience = [...profile.experience];
-  for (const x of parsed.experience) {
-    const start = ym(x.start);
-    if (!start || experience.some((y) => key(y.company, y.title) === key(x.company, x.title))) continue;
-    const end = ym(x.end);
-    experience.push({
+  const bulletsOf = (texts: string[]) => texts.map((text) => ({ id: newId(), text, tracks: [] }));
+  for (const e of parsed.experience) {
+    if (p.experience.some((y) => key(y.company, y.title) === key(e.company, e.title))) {
+      known++;
+      continue;
+    }
+    const start = ym(e.start);
+    const end = ym(e.end);
+    const entry: Profile['experience'][number] = {
       id: newId(),
-      company: x.company,
-      title: x.title,
-      ...(x.mode ? { mode: x.mode } : {}),
-      start,
+      company: e.company,
+      title: e.title,
+      ...(e.mode ? { mode: e.mode } : {}),
+      start: start ?? '',
       ...(end ? { end } : {}),
-      bullets: x.bullets.map((text) => ({ id: newId(), text, tracks: [] })),
+      bullets: bulletsOf(e.bullets),
       tracks: [],
+    };
+    add({
+      section: 'experience',
+      title: `${e.title}, ${e.company}`,
+      detail: start ? `${monthYear(start)} to ${end ? monthYear(end) : 'now'}` : '',
+      lines: e.bullets,
+      ...(start ? {} : { missing: 'the start month' }),
+      apply: (x) => ({ ...x, experience: [...x.experience, entry] }),
     });
-    added.experience++;
   }
 
-  const projects = [...profile.projects];
-  for (const p of parsed.projects) {
-    const i = projects.findIndex((y) => key(y.name) === key(p.name));
+  for (const r of parsed.projects) {
+    const at = p.projects.find((y) => key(y.name) === key(r.name));
     // A project the profile lists only as a TODO placeholder gets the resume's tech and bullets.
-    const placeholder = i >= 0 && projects[i]!.bullets.every((b) => isEmpty(b.text)) && projects[i]!.tech.every(isEmpty);
-    if (i >= 0 && !placeholder) continue;
-    const next = { id: i >= 0 ? projects[i]!.id : newId(), name: p.name, tech: p.tech, bullets: p.bullets.map((text) => ({ id: newId(), text, tracks: [] })), tracks: i >= 0 ? projects[i]!.tracks : [] };
-    if (i >= 0) projects[i] = next;
-    else projects.push(next);
-    added.projects++;
+    if (at && !(at.bullets.every((b) => isEmpty(b.text)) && at.tech.every(isEmpty))) {
+      known++;
+      continue;
+    }
+    const entry = { ...at, id: at?.id ?? newId(), name: r.name, tech: r.tech, bullets: bulletsOf(r.bullets), tracks: at?.tracks ?? [] };
+    add({
+      section: 'projects',
+      title: r.name,
+      detail: r.tech.join(', '),
+      lines: r.bullets,
+      apply: (x) => ({ ...x, projects: at ? x.projects.map((y) => (y.id === at.id ? entry : y)) : [...x.projects, entry] }),
+    });
   }
 
-  const skills = profile.skills.filter((s) => !isEmpty(s.name));
-  const have = new Set(skills.flatMap((s) => [s.name, ...s.aliases]).map(canonical));
+  const has = (list: Profile['skills'], name: string) => list.some((s) => [s.name, ...s.aliases].some((n) => canonical(n) === canonical(name)));
   for (const name of parsed.skills) {
-    if (have.has(canonical(name))) continue;
-    have.add(canonical(name));
-    skills.push({ name, aliases: [], group: '', tracks: [] });
-    added.skills++;
+    if (has(p.skills, name)) known++;
+    else add({ section: 'skills', title: name, apply: (x) => ({ ...x, skills: [...x.skills.filter((s) => !isEmpty(s.name)), { name, aliases: [], group: '', tracks: [] }] }) });
   }
 
-  const certifications = [...(profile.certifications ?? [])];
   for (const c of parsed.certifications) {
-    if (certifications.some((x) => key(x.name) === key(c.name))) continue;
-    certifications.push({ name: c.name, ...(c.issuer ? { issuer: c.issuer } : {}), ...(c.year !== null ? { year: c.year } : {}) });
-    added.certifications++;
+    if (p.certifications?.some((x) => key(x.name) === key(c.name))) {
+      known++;
+      continue;
+    }
+    const entry = { name: c.name, ...(c.issuer ? { issuer: c.issuer } : {}), ...(c.year !== null ? { year: c.year } : {}) };
+    add({ section: 'more', title: c.name, detail: ['Certificate', c.issuer, c.year].filter(Boolean).join(' · '), apply: (x) => ({ ...x, certifications: [...(x.certifications ?? []), entry] }) });
   }
-
-  const languages = [...(profile.languages ?? [])];
   for (const l of parsed.languages) {
-    if (languages.some((x) => key(x) === key(l))) continue;
-    languages.push(l);
-    added.languages++;
+    if (p.languages?.some((x) => key(x) === key(l))) known++;
+    else add({ section: 'more', title: l, detail: 'Language', apply: (x) => ({ ...x, languages: [...(x.languages ?? []), l] }) });
   }
-
-  return { profile: { ...profile, identity, education, experience, projects, skills, certifications, languages }, added };
+  return { items, known };
 }
+
+export const addResumeItems = (profile: Profile, items: ResumeItem[]): Profile => items.reduce((p, item) => item.apply(p), profile);

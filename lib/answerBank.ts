@@ -1,5 +1,6 @@
 // Answer bank editing (dashboard, section 13.2): edit, merge and search. Pure; unit-tested.
-import { questionTexts } from './bank';
+import { questionTexts, usableAnswer, wordingKey } from './bank';
+import { cosine } from './embedText';
 import { normalizeLabel } from './fieldTypes';
 import { guardMatch } from './guard';
 import type { Redactor } from './redact';
@@ -66,8 +67,11 @@ export function mergeAnswers(keep: Answer, others: Answer[], now: number): Answe
   }
   const options = [...new Set([...(keep.options ?? []), ...others.flatMap((o) => o.options ?? [])])];
   const all = [keep, ...others];
+  const gone = new Set(all.map((a) => a.id));
+  const notSameAs = [...new Set(all.flatMap((a) => a.notSameAs ?? []))].filter((id) => !gone.has(id));
   return {
     ...keep,
+    ...(notSameAs.length ? { notSameAs } : {}),
     ...(variants.length ? { variants } : {}),
     ...(options.length ? { options } : {}),
     timesUsed: all.reduce((n, a) => n + a.timesUsed, 0),
@@ -81,4 +85,45 @@ export function searchAnswers(answers: Answer[], query: string): Answer[] {
   const q = query.trim().toLowerCase();
   if (!q) return answers;
   return answers.filter((a) => [...questionTexts(a), a.answer, a.fieldType, a.sourceSite].some((t) => t.toLowerCase().includes(q)));
+}
+
+export type AnswerFilter = 'all' | 'locked' | 'check' | 'drafts';
+const FILTERS: Record<AnswerFilter, (a: Answer) => boolean> = {
+  all: () => true,
+  locked: (a) => a.locked,
+  check: (a) => a.needsConfirm,
+  drafts: (a) => a.draftOnly || a.type === 'open',
+};
+export const filterAnswers = (answers: Answer[], filter: AnswerFilter): Answer[] => answers.filter(FILTERS[filter]);
+
+/** Very close wording, or fairly close wording with the same answer. True paraphrases score 0.65 to 0.78 with this model. */
+const SAME_QUESTION = 0.85;
+const SAME_ANSWER_TOO = 0.65;
+
+const vectors = (a: Answer) => [{ question: a.question, embedding: a.embedding }, ...(a.variants ?? [])];
+
+/** Could these two be the same question? Compares every wording; the guard must pass for the wordings that match. */
+function sameQuestion(a: Answer, b: Answer): boolean {
+  if ((a.type === 'open') !== (b.type === 'open') || a.notSameAs?.includes(b.id) || b.notSameAs?.includes(a.id)) return false;
+  const known = (t: Answer['fieldType']) => t !== 'unknown' && t !== 'yes_no_generic';
+  if (known(a.fieldType) && known(b.fieldType) && a.fieldType !== b.fieldType) return false;
+  const needed = normalizeLabel(a.answer) === normalizeLabel(b.answer) ? SAME_ANSWER_TOO : SAME_QUESTION;
+  const embedded = usableAnswer(a) && usableAnswer(b);
+  return vectors(a).some((x) =>
+    vectors(b).some((y) => (wordingKey(x.question) === wordingKey(y.question) || (embedded && cosine(x.embedding, y.embedding) >= needed)) && guardMatch(x.question, y.question).ok),
+  );
+}
+
+/** Pairs to suggest for merging; each answer is in one pair at most, so merging one never makes another suggestion stale. */
+export function duplicatePairs(answers: Answer[]): Array<[Answer, Answer]> {
+  const out: Array<[Answer, Answer]> = [];
+  const taken = new Set<string>();
+  answers.forEach((a, i) => {
+    if (taken.has(a.id)) return;
+    const b = answers.slice(i + 1).find((x) => !taken.has(x.id) && sameQuestion(a, x));
+    if (!b) return;
+    taken.add(a.id).add(b.id);
+    out.push([a, b]);
+  });
+  return out;
 }

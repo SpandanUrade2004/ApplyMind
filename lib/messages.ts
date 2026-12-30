@@ -133,7 +133,7 @@ export interface MessageMap {
   /** Dashboard: resume text (read from a PDF there) → identity read locally + parse_resume for the rest. */
   parseResume: {
     req: { text: string };
-    res: { ok: true; identity: import('./resume').FoundIdentity; parsed: import('./prompts/parse_resume').ParseResumeOutput; dropped: number } | Fail;
+    res: { ok: true; identity: import('./resume').FoundIdentity; parsed: import('./prompts/parse_resume').ParseResumeOutput; dropped: number; /** Why only the contact details were read. */ aiError?: string } | Fail;
   };
   /** Side panel's "Mark as applied", for sites whose submit button is not recognised. */
   logApplicationTab: { req: { tabId?: number }; /** `unpinned`: a pinned JD was removed. */ res: { ok: true; company: string; role: string; unpinned: boolean } | Fail };

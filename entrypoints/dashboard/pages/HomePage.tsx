@@ -10,7 +10,7 @@ import { appTitle, dayLabel, dueFollowUps, inDays, pendingFollowUps, toDateInput
 import { db, getProfile } from '@/lib/db';
 import { profilePathLabel, statusLabel } from '@/lib/labels';
 import { measured } from '@/lib/metrics';
-import { findProfileTodos } from '@/lib/profile';
+import { findProfileTodos, sectionOf } from '@/lib/profile';
 import { aiReady, getSettings } from '@/lib/settings';
 import type { Application } from '@/lib/types';
 import { changeFollowUp } from '@/lib/undo';
@@ -91,7 +91,11 @@ export function HomePage() {
         <Section title={`Your profile is missing ${todos.length} thing${todos.length === 1 ? '' : 's'}`} aside={<a href="#/profile" className={link}>Finish profile</a>}>
           <ul className="flex flex-col gap-1 text-muted-foreground">
             {todos.slice(0, TODOS_SHOWN).map((t) => (
-              <li key={t}>{profilePathLabel(t)}</li>
+              <li key={t}>
+                <a href={`#/profile/${sectionOf(t)}`} className="hover:underline">
+                  {profilePathLabel(t)}
+                </a>
+              </li>
             ))}
             {todos.length > TODOS_SHOWN ? <li>and {todos.length - TODOS_SHOWN} more</li> : null}
           </ul>

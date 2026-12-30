@@ -72,6 +72,13 @@ export const educationLevelLabel = (level: EducationEntry['level']): string => L
 const MODES: Record<WorkMode, string> = { remote: 'Remote', hybrid: 'Hybrid', onsite: 'On-site' };
 export const workModeLabel = (mode: WorkMode): string => MODES[mode];
 
+/** `2026-01` → "Jan 2026". */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function monthYear(ym: string): string {
+  const m = /^(\d{4})-(\d{2})/.exec(ym);
+  return m ? `${MONTHS[Number(m[2]) - 1] ?? ''} ${m[1]}`.trim() : ym;
+}
+
 const ANSWER_TYPES: Record<Answer['type'], string> = { fixed: 'Always the same', semi_fixed: 'Can change', open: 'Written answer' };
 export const answerTypeLabel = (type: Answer['type']): string => ANSWER_TYPES[type];
 

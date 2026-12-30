@@ -1,5 +1,5 @@
 // Dashboard (section 13): left nav + hash routing (#/tracker, or #/tracker/<id> for one application). Reads/writes Dexie directly.
-import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react';
 import {
   BarChart3,
   BookOpenText,
@@ -10,9 +10,12 @@ import {
   Settings as SettingsIcon,
   UserRound,
 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Dialog } from '@/components/ui/dialog';
 import { Loading } from '@/components/ui/feedback';
 import { UndoBar } from '@/components/UndoBar';
 import { Wordmark } from '@/components/Wordmark';
+import { leaveGuard, type LeaveGuard } from '@/lib/leaveGuard';
 import { cn } from '@/lib/utils';
 import { HomePage } from './pages/HomePage';
 import { ProfilePage } from './pages/ProfilePage';
@@ -25,9 +28,9 @@ import { TrackerPage } from './pages/TrackerPage';
 // The chart library is only loaded with this page.
 const InsightsPage = lazy(() => import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })));
 
-type Route = 'home' | 'tracker' | 'answers' | 'profile' | 'resumes' | 'insights' | 'sent' | 'settings';
+type RouteId = 'home' | 'tracker' | 'answers' | 'profile' | 'resumes' | 'insights' | 'sent' | 'settings';
 
-const NAV: Array<{ id: Route; label: string; icon: ComponentType<{ className?: string }>; page: ComponentType<{ itemId?: string }> }> = [
+const NAV: Array<{ id: RouteId; label: string; icon: ComponentType<{ className?: string }>; page: ComponentType<{ itemId?: string }> }> = [
   { id: 'home', label: 'Home', icon: House, page: HomePage },
   { id: 'tracker', label: 'Tracker', icon: KanbanSquare, page: TrackerPage },
   { id: 'answers', label: 'Answer bank', icon: BookOpenText, page: AnswerBankPage },
@@ -38,19 +41,51 @@ const NAV: Array<{ id: Route; label: string; icon: ComponentType<{ className?: s
   { id: 'settings', label: 'Settings', icon: SettingsIcon, page: SettingsPage },
 ];
 
-function readRoute(): { route: Route; itemId?: string } {
+interface Place {
+  route: RouteId;
+  itemId?: string;
+}
+
+function readRoute(): Place {
   const [id, itemId] = location.hash.replace(/^#\/?/, '').split('/');
   const route = NAV.find((n) => n.id === id)?.id ?? 'home';
   return { route, ...(itemId ? { itemId: decodeURIComponent(itemId) } : {}) };
 }
 
+const hashOf = ({ route, itemId }: Place) => `#/${route}${itemId ? `/${encodeURIComponent(itemId)}` : ''}`;
+
 export default function App() {
   const [{ route, itemId }, setRoute] = useState(readRoute);
+  /** Where the user wants to go while a page has unsaved edits. The page stays until they decide. */
+  const [leaving, setLeaving] = useState<{ to: Place; guard: LeaveGuard } | null>(null);
+  const shownHash = useRef(location.hash);
+
+  function go(to: Place) {
+    shownHash.current = location.hash;
+    setLeaving(null);
+    setRoute(to);
+  }
+  function stay() {
+    history.replaceState(null, '', shownHash.current || '#/');
+    setLeaving(null);
+  }
 
   useEffect(() => {
-    const onHash = () => setRoute(readRoute());
+    const onHash = () => {
+      const to = readRoute();
+      const guard = leaveGuard.get();
+      if (guard?.blocks(to) && location.hash !== shownHash.current) setLeaving({ to, guard });
+      else go(to);
+    };
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (leaveGuard.get()) e.preventDefault(); // Chrome asks in its own words
+    };
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('beforeunload', onUnload);
+    };
   }, []);
 
   const Page = NAV.find((n) => n.id === route)!.page;
@@ -82,6 +117,36 @@ export default function App() {
         </div>
       </main>
       <UndoBar />
+      <Dialog
+        open={!!leaving}
+        onClose={stay}
+        title="Leave this page?"
+        footer={
+          <>
+            <Button variant="outline" data-autofocus onClick={stay}>
+              Stay
+            </Button>
+            <Button variant="destructive-quiet" onClick={() => leaving && go(leaving.to)}>
+              Leave without saving
+            </Button>
+            {leaving?.guard.save ? (
+              <Button
+                onClick={() => {
+                  const { to, guard } = leaving;
+                  stay();
+                  void guard.save!().then((ok) => {
+                    if (ok) location.hash = hashOf(to);
+                  });
+                }}
+              >
+                Save and leave
+              </Button>
+            ) : null}
+          </>
+        }
+      >
+        {leaving?.guard.what}. If you leave now, those changes are lost.
+      </Dialog>
     </div>
   );
 }

@@ -12,7 +12,7 @@ import { parseProfileJson } from '@/lib/profile';
 import { extractJdPrompt } from '@/lib/prompts';
 import { keepCopied, type ParseResumeOutput } from '@/lib/prompts/parse_resume';
 import { assertNoPII, makeRedactor } from '@/lib/redact';
-import { identityForRedaction, mergeResume, parseIdentity } from '@/lib/resume';
+import { addResumeItems, identityForRedaction, parseIdentity, resumeItems } from '@/lib/resume';
 import { DEFAULT_SETTINGS } from '@/lib/schemas';
 import { pickAdapter } from '@/lib/sites';
 import type { PinnedJd, Profile } from '@/lib/types';
@@ -252,11 +252,11 @@ SKILLS: Python, SQL, Tableau`;
 
   it('merges without changing what the profile already has', () => {
     const k = keepCopied(resume, parsedOut).output;
-    const m = mergeResume(profile, parseIdentity(resume), k);
-    expect(m.profile.identity.email).toBe(base.identity.email); // already set: kept
-    expect(m.added.skills).toBe(1); // Tableau (Python, SQL exist)
-    expect(m.profile.experience.find((e) => e.company === 'Acme Analytics')).toMatchObject({ start: '2026-01', end: '2026-06', mode: 'remote' });
-    const again = mergeResume(m.profile, {}, k);
-    expect(again.added).toMatchObject({ experience: 0, skills: 0 });
+    const { items } = resumeItems(profile, parseIdentity(resume), k);
+    const merged = addResumeItems(profile, items);
+    expect(merged.identity.email).toBe(base.identity.email); // already set: kept
+    expect(items.filter((i) => i.section === 'skills').map((i) => i.title)).toEqual(['Tableau']); // Python, SQL exist
+    expect(merged.experience.find((e) => e.company === 'Acme Analytics')).toMatchObject({ start: '2026-01', end: '2026-06', mode: 'remote' });
+    expect(resumeItems(merged, {}, k)).toEqual({ items: [], known: 4 });
   });
 });

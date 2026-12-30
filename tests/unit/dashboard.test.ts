@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { editAnswer, mergeAnswers, mergeWarnings, searchAnswers } from '@/lib/answerBank';
+import { duplicatePairs, editAnswer, filterAnswers, mergeAnswers, mergeWarnings, searchAnswers } from '@/lib/answerBank';
 import {
   changeStatus, dayLabel, DUPLICATE_WINDOW_MS, dueFollowUps, filterApps, findDuplicate, fromDateInput, inDays, isWebLink, manualApplication, pendingFollowUps, STATUS_SLIP_MS, toDateInput,
 } from '@/lib/applications';
@@ -77,6 +77,44 @@ describe('answer bank editing', () => {
     expect(searchAnswers(list, 'AVAILABLE').map((a) => a.id)).toEqual(['a']);
     expect(searchAnswers(list, '30 days').map((a) => a.id)).toEqual(['b']);
     expect(searchAnswers(list, '  ')).toHaveLength(2);
+  });
+});
+
+describe('answer bank: filters and duplicates', () => {
+  const ids = (list: Answer[]) => duplicatePairs(list).map((p) => p.map((a) => a.id));
+  /** A vector with this similarity to vec(0). */
+  const near = (score: number) => [score, Math.sqrt(1 - score * score), 0, 0];
+
+  it('filters', () => {
+    const list = [ans('a', 'A?', { locked: true }), ans('b', 'B?', { needsConfirm: true }), ans('c', 'C?', { type: 'open' }), ans('d', 'D?', { draftOnly: true })];
+    expect((['all', 'locked', 'check', 'drafts'] as const).map((f) => filterAnswers(list, f).map((a) => a.id).join())).toEqual(['a,b,c,d', 'a', 'b', 'c,d']);
+  });
+
+  it('suggests close questions, and fairly close ones only with the same answer', () => {
+    const a = ans('a', 'Do you own a laptop?');
+    expect(ids([a, ans('b', 'Laptop available?', { embedding: near(0.9), answer: 'Yes, new' })])).toEqual([['a', 'b']]);
+    expect(ids([a, ans('b', 'Laptop available?', { embedding: near(0.7) })])).toEqual([['a', 'b']]);
+    expect(ids([a, ans('b', 'Laptop available?', { embedding: near(0.7), answer: 'No' })])).toEqual([]);
+    expect(ids([a, ans('b', 'Do you have a car?', { embedding: near(0.5) })])).toEqual([]);
+  });
+
+  it('never suggests questions the guard tells apart, other types, or written with short answers', () => {
+    expect(ids([ans('a', 'Current CTC'), ans('b', 'Expected CTC')])).toEqual([]);
+    expect(ids([ans('a', 'Q one', { fieldType: 'notice_period' }), ans('b', 'Q two', { fieldType: 'current_ctc' })])).toEqual([]);
+    expect(ids([ans('a', 'Q one', { type: 'open' }), ans('b', 'Q two')])).toEqual([]);
+  });
+
+  it('works before anything is embedded, for the same wording only', () => {
+    const none = { embedding: [], embeddingModel: '' };
+    expect(ids([ans('a', 'Own a laptop?', none), ans('b', 'own a laptop', none), ans('c', 'Laptop available?', none)])).toEqual([['a', 'b']]);
+    expect(ids([ans('a', 'Rate your C skills', none), ans('b', 'Rate your C++ skills', none)])).toEqual([]);
+  });
+
+  it('each answer is in one pair, and "Keep both" is remembered, also after a merge', () => {
+    const three = [ans('a', 'Q one'), ans('b', 'Q two'), ans('c', 'Q three')];
+    expect(ids(three)).toEqual([['a', 'b']]);
+    expect(ids([ans('a', 'Q one'), ans('b', 'Q two', { notSameAs: ['a'] })])).toEqual([]);
+    expect(mergeAnswers(ans('a', 'Q one'), [ans('b', 'Q two', { notSameAs: ['c', 'a'] })], 1).notSameAs).toEqual(['c']);
   });
 });
 

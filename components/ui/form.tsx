@@ -2,15 +2,15 @@ import * as React from 'react';
 import { cn } from '@/lib/utils';
 
 const fieldBase =
-  'w-full rounded-md border border-input bg-surface px-3 py-1.5 text-sm placeholder:text-muted-foreground focus-visible:outline-offset-0 disabled:opacity-50';
+  'w-full rounded-md border border-input bg-surface px-3 py-1.5 text-sm placeholder:text-muted-foreground focus-visible:outline-offset-0 disabled:opacity-50 aria-invalid:border-needs';
 
 /** Set by Field, so the control inside it is connected to its label and hint without passing ids around. */
-const FieldContext = React.createContext<{ id: string; hintId?: string } | null>(null);
+const FieldContext = React.createContext<{ id: string; describedBy?: string; invalid?: boolean } | null>(null);
 
-function useFieldProps<P extends { id?: string; 'aria-label'?: string; 'aria-describedby'?: string }>(props: P): P {
+export function useFieldProps<P extends { id?: string; 'aria-label'?: string; 'aria-describedby'?: string; 'aria-invalid'?: React.AriaAttributes['aria-invalid'] }>(props: P): P {
   const field = React.useContext(FieldContext);
   if (!field || props['aria-label']) return props;
-  return { ...props, id: props.id ?? field.id, 'aria-describedby': props['aria-describedby'] ?? field.hintId };
+  return { ...props, id: props.id ?? field.id, 'aria-describedby': props['aria-describedby'] ?? field.describedBy, 'aria-invalid': props['aria-invalid'] ?? field.invalid };
 }
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(({ className, ...props }, ref) => (
@@ -35,18 +35,27 @@ Select.displayName = 'Select';
 export function Field({
   label,
   hint,
+  missing = false,
+  problem,
   children,
   className,
   group = false,
 }: {
   label: string;
   hint?: React.ReactNode;
+  /** Still to be filled in; nothing is wrong yet. */
+  missing?: boolean;
+  /** What has to be fixed before this can be saved. */
+  problem?: string | undefined;
   children: React.ReactNode;
   className?: string;
   group?: boolean;
 }) {
   const id = React.useId();
+  const note = problem ?? (missing ? 'Not filled in yet' : undefined);
   const hintId = hint ? `${id}-hint` : undefined;
+  const noteId = note ? `${id}-note` : undefined;
+  const describedBy = [noteId, hintId].filter(Boolean).join(' ') || undefined;
   const text = 'text-sm font-medium leading-none';
   return (
     <div className={cn('flex flex-col gap-1.5', className)} {...(group ? { role: 'group', 'aria-labelledby': `${id}-label` } : {})}>
@@ -59,7 +68,12 @@ export function Field({
           {label}
         </label>
       )}
-      <FieldContext.Provider value={group ? null : { id, ...(hintId ? { hintId } : {}) }}>{children}</FieldContext.Provider>
+      <FieldContext.Provider value={group ? null : { id, ...(describedBy ? { describedBy } : {}), ...(problem ? { invalid: true } : {}) }}>{children}</FieldContext.Provider>
+      {note ? (
+        <p id={noteId} className="text-xs text-needs">
+          {note}
+        </p>
+      ) : null}
       {hint ? (
         <p id={hintId} className="text-xs text-muted-foreground">
           {hint}

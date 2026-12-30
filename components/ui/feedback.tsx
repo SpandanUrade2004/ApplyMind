@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 /** Bottom of the window. The live region is always there, so screen readers announce what appears in it. */
 export function Toast({ children, ...props }: { children: React.ReactNode } & Pick<React.HTMLAttributes<HTMLDivElement>, 'onMouseEnter' | 'onMouseLeave' | 'onFocus' | 'onBlur'>) {
   return (
-    <div role="status" className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex justify-center px-4">
+    <div role="status" className="pointer-events-none fixed inset-x-0 bottom-4 z-50 flex justify-center px-4 [body:has([data-savebar])_&]:bottom-32">
       {children ? (
         <div className="pointer-events-auto flex max-w-lg items-center gap-3 rounded-md border border-input bg-surface px-3 py-2 text-sm" {...props}>
           {children}

@@ -51,7 +51,7 @@ export function bestScore(v: number[], a: Answer): { score: number; question: st
 }
 
 /** Same words, ignoring case, punctuation and "(required)". C, C++ and C# stay different. */
-const wordingKey = (s: string) => normalizeLabel(s.replace(/\+/g, ' plus ').replace(/#/g, ' sharp '));
+export const wordingKey = (s: string) => normalizeLabel(s.replace(/\+/g, ' plus ').replace(/#/g, ' sharp '));
 
 /** Without the matching model: only a question worded the same counts, as a full match. */
 function sameWording(label: string, a: Answer): { score: number; question: string } {

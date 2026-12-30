@@ -91,7 +91,7 @@ function cutOff(p: Profile, q: string): YesNoAnswer | undefined {
   const limit = Number(m[3] ?? m[4]);
   const level = educationLevel(q);
   const score = p.education.find((e) => e.level === level)?.score;
-  if (!score || (cgpa ? score.kind !== 'cgpa' || score.outOf !== 10 : score.kind !== 'percentage')) return undefined;
+  if (!score?.value || (cgpa ? score.kind !== 'cgpa' || score.outOf !== 10 : score.kind !== 'percentage')) return undefined;
   const ok = m[1] ? score.value > limit : score.value >= limit;
   return ok ? yes(`your score is ${score.value}`) : no(`your score is ${score.value}`);
 }

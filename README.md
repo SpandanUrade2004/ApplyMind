@@ -52,7 +52,7 @@ Then open `chrome://extensions`, turn on **Developer mode**, click **Load unpack
 
 ### Set up
 
-1. **Profile.** In the dashboard, open **Profile** and import your resume PDF, or copy `data/profile.example.json`, fill it in and import that.
+1. **Profile.** In the dashboard, open **Profile** and import your resume PDF. You choose what is added, and the section list shows what is still missing. You can also type it in, or copy `data/profile.example.json`, fill it in and import that. Reading more than your name and contact details from a PDF needs the AI from step 2.
 2. **AI (optional).** In **Settings**, choose Gemini, OpenAI, Claude, Groq, OpenRouter or your own OpenAI-compatible server (such as Ollama or LM Studio), then add your API key and a fast, cheap model. Click **Test connection**. Without AI, profile fields and saved answers still fill; drafts, job analysis and rewording don't.
 3. **Use it.** Open an application form, open the side panel and click **Fill**, or press <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>F</kbd> (change it at `chrome://extensions/shortcuts`). The number on the toolbar icon is how many fields still need you.
 

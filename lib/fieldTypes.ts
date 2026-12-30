@@ -173,7 +173,7 @@ function round2(n: number): string {
 
 /** Picks the score form the label asks for; never converts CGPA ↔ percentage here (formatter does, as a suggestion). */
 function scoreFor(e: EducationEntry | undefined, label: string): string | undefined {
-  if (!e) return undefined;
+  if (!e?.score.value) return undefined; // 0 = not entered yet
   const { kind, value, outOf } = e.score;
   const asksGpa = /\b(c?gpa|cpi|sgpa)\b/i.test(label);
   const asksMarks = /\bmarks\b/i.test(label) && !/percent|%/i.test(label);

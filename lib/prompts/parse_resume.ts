@@ -41,6 +41,7 @@ export const parseResumeOutputSchema = z.object({
 });
 
 export type ParseResumeOutput = z.infer<typeof parseResumeOutputSchema>;
+export const EMPTY_RESUME: ParseResumeOutput = { education: [], experience: [], projects: [], skills: [], certifications: [], languages: [] };
 
 const system = `You read a resume for a job-application helper and copy its contents into structured sections.
 

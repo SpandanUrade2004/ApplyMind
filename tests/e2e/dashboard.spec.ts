@@ -51,26 +51,30 @@ test('Tracker views and Answer bank editing', async ({ extPage }, info) => {
 
   // Answer bank: edit, lock, merge.
   await extPage.evaluate(() => (location.hash = '#/answers'));
-  await extPage.locator('main li', { hasText: 'Notice period' }).getByRole('button', { name: 'Edit' }).click();
+  const rows = extPage.getByRole('list', { name: 'Answers' }).getByRole('listitem');
+  const notice = rows.filter({ hasText: 'Notice period' });
+  await notice.getByRole('link').click();
   await extPage.getByLabel('Answer', { exact: true }).fill('Immediate');
   await extPage.getByRole('button', { name: 'Save', exact: true }).click();
-  const notice = extPage.locator('main li', { hasText: 'Notice period' });
   await expect(notice).toContainText('Immediate');
-  await notice.getByRole('button', { name: 'Lock' }).click();
-  await expect(notice.getByRole('button', { name: 'Unlock' })).toBeVisible();
+  await extPage.getByRole('switch', { name: /^Locked/ }).click();
+  await expect(notice).toContainText('Locked');
 
   await extPage.getByLabel('Select “Do you own a laptop?” to merge').check();
   await extPage.getByLabel('Select “Laptop available?” to merge').check();
   await extPage.getByRole('region', { name: 'Merge' }).getByRole('button', { name: 'Merge' }).click();
-  await expect(extPage.locator('main li')).toHaveCount(2);
-  await expect(extPage.getByText('Also asked as: “Laptop available?”')).toBeVisible();
+  await expect(rows).toHaveCount(2);
+  const laptop = extPage.getByRole('article', { name: 'Do you own a laptop?' });
+  await expect(laptop).toContainText('Also asked as');
+  await expect(laptop.getByRole('listitem')).toHaveText(['Laptop available?']);
 
   // Delete and Undo, on both pages.
-  await extPage.locator('main li', { hasText: 'Notice period' }).getByRole('button', { name: 'Delete answer' }).click();
-  await expect(extPage.locator('main li')).toHaveCount(1);
+  await notice.getByRole('link').click();
+  await extPage.getByRole('article', { name: 'Notice period' }).getByRole('button', { name: 'Delete answer' }).click();
+  await expect(rows).toHaveCount(1);
   await extPage.getByRole('button', { name: 'Undo' }).click();
   await expect(notice).toContainText('Immediate');
-  await expect(notice.getByRole('button', { name: 'Unlock' })).toBeVisible();
+  await expect(notice).toContainText('Locked');
   await expect(extPage.getByRole('button', { name: 'Undo' })).toHaveCount(0);
 
   await extPage.evaluate(() => (location.hash = '#/tracker'));

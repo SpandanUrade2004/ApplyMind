@@ -1,6 +1,7 @@
 // Resume tailoring (section 11): which bullets to reword, what the review holds, and the final resume content.
 // Pure and unit-tested. The AI only rewords single bullets; everything else here is deterministic.
 import { TODO_MARKER } from './constants';
+import { monthYear } from './labels';
 import { formKey } from './metrics';
 import type { RewriteBullet, RewriteBulletInput, RewriteBulletOutput } from './prompts/rewrite_bullet';
 import { makeRedactor } from './redact';
@@ -137,12 +138,6 @@ export function chosenText(r: BulletReview | undefined, current: string): string
   if (!r || r.original !== current) return current;
   if (r.choice === 'edited') return r.edited?.trim() || current;
   return r.choice === 'proposed' ? (r.proposed ?? current) : current;
-}
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-export function monthYear(ym: string): string {
-  const m = /^(\d{4})-(\d{2})/.exec(ym);
-  return m ? `${MONTHS[Number(m[2]) - 1] ?? ''} ${m[1]}`.trim() : ym;
 }
 
 const LEVELS: Record<EducationEntry['level'], string> = { class10: 'Class X', class12: 'Class XII', diploma: 'Diploma', ug: 'Bachelor’s degree', pg: 'Master’s degree' };

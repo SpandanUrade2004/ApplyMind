@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/lib/db';
 import type { Application } from '@/lib/types';
-import { changeFollowUp, deleteApplication, UNDO_MS, undoStore } from '@/lib/undo';
+import { changeFollowUp, deleteApplication, offer, UNDO_MS, undoStore } from '@/lib/undo';
 
 const app = (id: string): Application => ({
   id, company: 'Acme', role: `Role ${id}`, site: 'x', url: 'https://x', appliedOn: 1, status: 'interview', notes: 'Call Asha',
@@ -29,6 +29,19 @@ describe('undo', () => {
     await undoStore.undo();
     expect(await db.applications.get('a')).toEqual({ ...app('a'), notes: 'Edited' });
     expect(undoStore.get()).toBeNull();
+  });
+
+  it('an offer can be taken back without dropping the others', async () => {
+    await deleteApplication('a');
+    const restore = vi.fn();
+    const withdraw = offer('Removed', 'Python', restore);
+    expect(undoStore.get()?.text).toBe('2 changes.');
+    withdraw();
+    withdraw(); // once more does nothing
+    expect(undoStore.get()?.text).toBe('Deleted Role a at Acme.');
+    await undoStore.undo();
+    expect(restore).not.toHaveBeenCalled();
+    expect(await db.applications.get('a')).toBeDefined();
   });
 
   it('a follow-up ticked off or moved on Home comes back, together with a delete', async () => {

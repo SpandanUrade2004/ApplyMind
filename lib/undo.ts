@@ -12,7 +12,7 @@ export interface UndoState {
   text: string;
 }
 
-let pending: Array<{ verb: string; label: string; restore: () => Promise<unknown> }> = [];
+let pending: Array<{ verb: string; label: string; restore: () => Promise<unknown> | void }> = [];
 let state: UndoState | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<() => void>();
@@ -42,10 +42,12 @@ async function deleteRow<T>(table: Table<T, string>, id: string, label: (row: T)
   offer('Deleted', label(row), () => table.put(row));
 }
 
-/** Several in a row: one Undo brings all of them back. */
-function offer(verb: string, label: string, restore: () => Promise<unknown>): void {
-  set([...pending, { verb, label, restore }]);
+/** Several in a row: one Undo brings all of them back. Returns a function that takes the offer back. */
+export function offer(verb: string, label: string, restore: () => Promise<unknown> | void): () => void {
+  const entry = { verb, label, restore };
+  set([...pending, entry]);
   arm();
+  return () => set(pending.filter((p) => p !== entry));
 }
 
 const nameOf = (a: Pick<Application, 'role' | 'company' | 'site'>) => [a.role, a.company].filter(Boolean).join(' at ') || `the application on ${a.site}`;

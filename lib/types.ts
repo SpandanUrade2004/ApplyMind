@@ -117,6 +117,8 @@ export interface Answer {
   options?: string[];
   /** Other wordings of the same question (kept when answers are merged), each embedded with `embeddingModel`. */
   variants?: Array<{ question: string; embedding: number[] }>;
+  /** Answers the user said are not duplicates of this one (ids). */
+  notSameAs?: string[];
   timesUsed: number;
   lastUsed: number;
   sourceSite: string;

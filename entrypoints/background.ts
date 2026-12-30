@@ -42,7 +42,7 @@ import {
 import type { JobInfo } from '@/lib/jobInfo';
 import { belongsTo, buildApplication, formKey, SESSION_IDLE_MS, startSession, withPage, type ApplySession } from '@/lib/metrics';
 import { answerFromFactsPrompt, classifyFieldsPrompt, extractJdPrompt, parseResumePrompt, rewriteBulletPrompt } from '@/lib/prompts';
-import { keepCopied } from '@/lib/prompts/parse_resume';
+import { EMPTY_RESUME, keepCopied } from '@/lib/prompts/parse_resume';
 import { identityForRedaction, parseIdentity } from '@/lib/resume';
 import { draftContext, pinApplies, scoreFor, withJd } from '@/lib/jdUse';
 import { applyRewrites, defaultEntries, keepChoices, planRewrites, resumeFileName } from '@/lib/tailor';
@@ -528,8 +528,10 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
 
   parseResume: async ({ text }) => {
     const settings = await getSettings();
-    if (!isConfigured(settings)) return { ok: false, error: 'Set up AI in Settings first: it reads the resume sections. Your name and contact details are read locally.' };
     const identity = parseIdentity(text);
+    // Name and contact details do not need the AI, so they are offered even without it.
+    const contactOnly = (aiError: string) => ({ ok: true as const, identity, parsed: EMPTY_RESUME, dropped: 0, aiError });
+    if (!isConfigured(settings)) return contactOnly('AI reads the other sections, and it is not set up yet. Add a key in Settings, then import the resume again, or type them in.');
     // Redact with everything known about the user: the profile and the resume header (rule 3).
     const redactWith = identityForRedaction(await getProfile(), identity);
     const res = await keepAlive(() =>
@@ -540,7 +542,7 @@ const handlers: { [K in MessageType]?: Handler<K> } = {
         deps: { breaker },
       }),
     );
-    if (!res.ok) return { ok: false, error: res.error };
+    if (!res.ok) return contactOnly(res.error);
     // The AI saw the redacted text; entries must be copied from it.
     const kept = keepCopied(text, res.output);
     return { ok: true, identity, parsed: kept.output, dropped: kept.dropped };
