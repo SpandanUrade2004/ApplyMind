@@ -37,6 +37,7 @@ Download `applymind-2.0.0-chrome.zip` below and unzip it. In `chrome://extension
 
 ## Known limits
 
+- Filling, the side panel and the Tracker have been used on real applications. The new Profile, Answer bank, Resumes, Insights and Settings pages have only been tested with sample data so far. If something looks wrong, please open an issue.
 - Naukri, foundit and Workday have no special support yet.
 - Dropdowns that open from a plain button are not searched yet. They are left for you.
 - The button for multi-step forms has been tested on practice pages, not yet on a real multi-step form.
