@@ -33,7 +33,8 @@ export function Alert({
   className,
   ...props
 }: React.HTMLAttributes<HTMLDivElement> & { variant?: keyof typeof ALERT_STYLE }) {
-  return <div role="status" className={cn('rounded-md border-l-4 px-4 py-3 text-sm', ALERT_STYLE[variant], className)} {...props} />;
+  // An error is read out at once, the rest when the screen reader is done.
+  return <div role={variant === 'error' ? 'alert' : 'status'} className={cn('rounded-md border-l-4 px-4 py-3 text-sm', ALERT_STYLE[variant], className)} {...props} />;
 }
 
 const BADGE_TONE = {

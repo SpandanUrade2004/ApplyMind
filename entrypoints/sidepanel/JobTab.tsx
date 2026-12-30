@@ -140,7 +140,7 @@ function Match({ match }: { match: KeywordMatch }) {
               ({g.matched.length} of {size(g)})
             </span>
           </h3>
-          <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+          <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
             {g.matched.length ? (
               <>
                 <dt className="text-xs leading-5 text-filled">You have</dt>
@@ -149,7 +149,7 @@ function Match({ match }: { match: KeywordMatch }) {
                     {g.matched.map((k) => (
                       <li key={k} className="flex gap-1.5">
                         <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-filled" />
-                        <span>
+                        <span className="min-w-0">
                           {k}
                           {match.matchedAs[k] ? <span className="text-muted-foreground"> (your {match.matchedAs[k]})</span> : null}
                         </span>

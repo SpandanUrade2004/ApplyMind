@@ -51,6 +51,7 @@
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "@wxt-dev/module-react": "^1.1.5",
+    "axe-core": "^4.14.1",
     "fake-indexeddb": "^6.2.9",
     "gifenc": "^1.0.3",
     "jsdom": "^31.2.0",

@@ -185,7 +185,7 @@ export default function App() {
   };
 
   return (
-    <div className="flex w-80 flex-col gap-3 p-4">
+    <main className="flex w-80 flex-col gap-3 p-4">
       <Wordmark />
       {ready ? (
         <>
@@ -229,7 +229,7 @@ export default function App() {
         </>
       ) : null}
       <p className="text-xs text-muted-foreground">You always click Submit yourself.</p>
-    </div>
+    </main>
   );
 }
 

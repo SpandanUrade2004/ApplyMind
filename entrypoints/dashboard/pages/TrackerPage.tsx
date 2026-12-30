@@ -140,7 +140,7 @@ function Table({ apps, now, onPickDate }: { apps: Application[]; now: number; on
   const th = 'px-3 py-2 font-normal';
   return (
     <div className="overflow-x-auto rounded-md border bg-surface">
-      <table className="w-full min-w-160 table-fixed text-left text-sm">
+      <table className="w-full min-w-180 table-fixed text-left text-sm">
         <thead className="border-b text-xs text-muted-foreground">
           <tr>
             <th className={th}>Role and company</th>

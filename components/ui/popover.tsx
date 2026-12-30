@@ -23,6 +23,8 @@ export interface MenuItem {
   onSelect: () => void;
   disabled?: boolean;
   destructive?: boolean;
+  /** Where you are, in a menu of places. */
+  current?: boolean;
 }
 
 export function Menu({ label, items, children, ...button }: { label: string; items: ReadonlyArray<MenuItem>; children: React.ReactNode } & Pick<ButtonProps, 'variant' | 'size' | 'className' | 'disabled'>) {
@@ -70,6 +72,7 @@ export function Menu({ label, items, children, ...button }: { label: string; ite
             role="menuitem"
             tabIndex={-1}
             disabled={item.disabled}
+            aria-current={item.current ? 'page' : undefined}
             onClick={() => {
               menu.current?.hidePopover();
               item.onSelect();
@@ -77,6 +80,7 @@ export function Menu({ label, items, children, ...button }: { label: string; ite
             className={cn(
               'flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:-outline-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4',
               item.destructive && 'text-needs',
+              item.current && 'bg-muted font-medium text-primary',
             )}
           >
             {item.icon}

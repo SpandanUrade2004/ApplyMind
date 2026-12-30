@@ -172,7 +172,10 @@ function Compare({ a, b, onClose }: { a: Row; b: Row; onClose: () => void }) {
   const [all, setAll] = useState(false);
   const rows = useMemo(() => compareText(resumeText(a.resume!), resumeText(b.resume!)), [a, b]);
   // It opens above the list, wherever the second box was ticked.
-  useEffect(() => ref.current?.scrollIntoView({ block: 'start' }), []);
+  // In braces: newer Chrome versions return a promise from scrollIntoView, which React would call as a cleanup.
+  useEffect(() => {
+    void ref.current?.scrollIntoView({ block: 'start' });
+  }, []);
   const same = (r: (typeof rows)[number]) => !!r.a && !!r.b && ![...r.a, ...r.b].some((p) => p.changed);
   const isHeading = (r: (typeof rows)[number]) => same(r) && /^[A-Z][A-Z ]+$/.test(r.a![0]!.text);
   const changed = rows.filter((r) => !same(r)).length;

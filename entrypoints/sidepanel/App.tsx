@@ -215,6 +215,7 @@ export default function App() {
         </Menu>
       </header>
 
+      <main className="flex flex-1 flex-col gap-3">
       {notice ? (
         <Alert variant={notice.kind} className="flex items-start justify-between gap-2 px-3 py-2">
           <span className="min-w-0 break-words">{notice.text}</span>
@@ -266,6 +267,7 @@ export default function App() {
       />
 
       <p className="text-xs text-muted-foreground">You always click Submit yourself.</p>
+      </main>
     </div>
   );
 }

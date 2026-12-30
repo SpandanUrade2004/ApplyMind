@@ -39,17 +39,17 @@ function Modal({ open, onClose, title, children, footer, className }: DialogProp
       className={cn('border bg-surface p-0 text-foreground backdrop:bg-backdrop', className)}
     >
       {open ? (
-        <div className="flex max-h-full flex-col">
-          <header className="flex items-center justify-between gap-3 border-b px-5 py-3">
-            <h2 id={titleId} className="text-base font-semibold">
+        <div className="flex max-h-[inherit] flex-col">
+          <div className="flex items-center justify-between gap-3 border-b px-5 py-3">
+            <h2 id={titleId} className="min-w-0 text-base font-semibold">
               {title}
             </h2>
             <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
               <X />
             </Button>
-          </header>
+          </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-sm">{children}</div>
-          {footer ? <footer className="flex flex-wrap justify-end gap-2 border-t px-5 py-3">{footer}</footer> : null}
+          {footer ? <div className="flex flex-wrap justify-end gap-2 border-t px-5 py-3">{footer}</div> : null}
         </div>
       ) : null}
     </dialog>
@@ -57,7 +57,7 @@ function Modal({ open, onClose, title, children, footer, className }: DialogProp
 }
 
 export function Dialog(props: DialogProps) {
-  return <Modal {...props} className="m-auto max-h-[85vh] w-[min(28rem,calc(100vw-2rem))] rounded-md" />;
+  return <Modal {...props} className="m-auto max-h-[85vh] overflow-hidden w-[min(28rem,calc(100vw-2rem))] rounded-md" />;
 }
 
 /** Slides over the right edge, full height, for details of one row. */

@@ -108,6 +108,7 @@ test('tailor, review, export and keep a resume version', async ({ context, extPa
   expect(await compare.locator('tbody tr').count()).toBeGreaterThan(8);
   await compare.getByRole('button', { name: 'Close' }).click();
   await expect(compare).toHaveCount(0);
+  await expect(version).toHaveCount(2); // the page is still there: a crash would empty it too
 
   // Nothing that identifies the user was sent.
   expect(prompts.length).toBeGreaterThanOrEqual(2);

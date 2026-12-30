@@ -87,7 +87,7 @@ function Choices({ label, role, children }: { label: string; role: 'group' | 'ra
 
 function Choice({ text, checked, disabled, onChange, ...input }: { type: 'radio' | 'checkbox'; name?: string; text: string; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }) {
   return (
-    <label className="flex cursor-pointer items-center gap-1.5 rounded-md border border-input bg-surface px-2 py-1 text-sm hover:bg-muted has-checked:border-primary has-checked:bg-muted has-disabled:opacity-50">
+    <label className="flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-input bg-surface px-2 py-1 text-sm hover:bg-muted has-checked:border-primary has-checked:bg-muted has-disabled:opacity-50">
       <input {...input} checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       <span className="min-w-0 break-words">{text}</span>
     </label>

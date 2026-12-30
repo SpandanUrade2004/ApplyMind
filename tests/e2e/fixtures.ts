@@ -39,8 +39,12 @@ export const test = base.extend<Fixtures>({
       headless: true,
       args: [`--disable-extensions-except=${EXTENSION_PATH}`, `--load-extension=${EXTENSION_PATH}`],
     });
+    // A page that crashes is blank, and "this is gone" is true on a blank page: no error in our own pages goes unnoticed.
+    const errors: string[] = [];
+    context.on('weberror', (e) => e.page()?.url().startsWith('chrome-extension:') && errors.push(`${e.page()!.url()}: ${e.error().stack ?? e.error().message}`));
     await use(context);
     await context.close();
+    base.expect(errors).toEqual([]);
   },
   serviceWorker: async ({ context }, use) => {
     const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));

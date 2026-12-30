@@ -184,7 +184,7 @@ function Bars({ data, max }: { data: Array<{ name: string; value: number; label:
     <ResponsiveContainer width="100%" height={data.length * 32 + 8}>
       <BarChart data={data} layout="vertical" margin={{ top: 0, right: 92, bottom: 0, left: 0 }}>
         <XAxis type="number" hide domain={[0, max ?? 'dataMax']} />
-        <YAxis type="category" dataKey="name" width={184} tick={tick} tickLine={false} axisLine={{ stroke: 'var(--color-border)' }} interval={0} />
+        <YAxis type="category" dataKey="name" width={184} tickFormatter={(name: string) => (name.length > 26 ? `${name.slice(0, 25)}…` : name)} tick={tick} tickLine={false} axisLine={{ stroke: 'var(--color-border)' }} interval={0} />
         <Tooltip cursor={{ fill: 'var(--color-muted)' }} content={({ active, payload }) => {
           const p = payload?.[0]?.payload as (typeof data)[number] | undefined;
           return active && p ? <Tip title={p.name} text={p.label} /> : null;

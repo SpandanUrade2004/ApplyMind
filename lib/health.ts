@@ -11,7 +11,7 @@ export const FAILURE_LABELS: Record<FailureReason, string> = {
   busy: 'provider busy',
   slow: 'too slow',
   format: 'bad JSON',
-  checks: 'answer failed our checks',
+  checks: 'refused by our checks',
   refused: 'request refused',
   other: 'other',
 };

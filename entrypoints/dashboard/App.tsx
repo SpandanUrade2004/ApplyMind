@@ -6,15 +6,19 @@ import {
   FileText,
   House,
   KanbanSquare,
+  Menu as MenuIcon,
   ScrollText,
   Settings as SettingsIcon,
   UserRound,
 } from 'lucide-react';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Loading } from '@/components/ui/feedback';
+import { Menu } from '@/components/ui/popover';
 import { UndoBar } from '@/components/UndoBar';
 import { Wordmark } from '@/components/Wordmark';
+import { APP_NAME } from '@/lib/constants';
 import { leaveGuard, type LeaveGuard } from '@/lib/leaveGuard';
 import { cn } from '@/lib/utils';
 import { QuickSearch } from './QuickSearch';
@@ -89,13 +93,30 @@ export default function App() {
     };
   }, []);
 
-  const Page = NAV.find((n) => n.id === route)!.page;
+  const { page: Page, label } = NAV.find((n) => n.id === route)!;
+  const main = useRef<HTMLElement>(null);
+  useEffect(() => {
+    document.title = `${label} – ${APP_NAME}`;
+  }, [label]);
 
   return (
-    <div className="flex min-h-screen">
-      <nav className="flex w-56 shrink-0 flex-col gap-1 border-r p-3">
-        <Wordmark as="div" className="px-2 pb-4 pt-2" />
+    <div className="flex min-h-screen flex-col md:flex-row">
+      {/* Not a link: the part of the address after # is the page. */}
+      <button type="button" onClick={() => main.current?.focus()} className="sr-only rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50">
+        Skip to the page
+      </button>
+      {/* A side list, or in a small window (also at 200% zoom) one bar on top with the pages in a menu. */}
+      <header className="flex shrink-0 items-center gap-2 border-b px-4 py-2 md:w-56 md:flex-col md:items-stretch md:gap-1 md:border-b-0 md:border-r md:p-3">
+        <Wordmark as="div" className="mr-auto md:mr-0 md:px-2 md:pb-4 md:pt-2" />
         <QuickSearch pages={NAV} />
+        <Menu
+          label="Pages"
+          className="md:hidden"
+          items={NAV.map(({ id, label, icon: Icon }) => ({ label, icon: <Icon />, current: route === id, onSelect: () => void (location.hash = `#/${id}`) }))}
+        >
+          <MenuIcon />
+        </Menu>
+        <nav aria-label="Pages" className="hidden flex-col gap-1 md:flex">
         {NAV.map(({ id, label, icon: Icon }) => (
           <a
             key={id}
@@ -110,11 +131,15 @@ export default function App() {
             {label}
           </a>
         ))}
-      </nav>
-      <main className="min-w-0 flex-1 p-8">
+        </nav>
+      </header>
+      <main ref={main} tabIndex={-1} className="min-w-0 flex-1 p-4 focus-visible:outline-none md:p-8">
         <div className="mx-auto max-w-4xl">
           <Suspense fallback={<Loading />}>
-            <Page {...(itemId ? { itemId } : {})} />
+            {/* Another page works on when one of them fails. */}
+            <ErrorBoundary key={route}>
+              <Page {...(itemId ? { itemId } : {})} />
+            </ErrorBoundary>
           </Suspense>
         </div>
       </main>

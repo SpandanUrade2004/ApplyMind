@@ -120,7 +120,7 @@ function Request({ e }: { e: RequestLogEntry }) {
           <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3">
             <span>{taskLabel(e.task)}</span>
             {e.cancelled ? <Badge tone="quiet">Stopped, another model was faster</Badge> : e.ok ? null : <Badge tone="needs">Failed</Badge>}
-            <span className="ml-auto text-xs text-muted-foreground">
+            <span className="ml-auto min-w-0 text-xs text-muted-foreground">
               {providerName(e.provider)}, {e.model} · {secs(e.durationMs)} · {when(e.timestamp)}
             </span>
           </span>

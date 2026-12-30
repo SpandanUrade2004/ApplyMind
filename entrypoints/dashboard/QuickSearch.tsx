@@ -41,11 +41,11 @@ export function QuickSearch({ pages }: { pages: ReadonlyArray<{ id: string; labe
         type="button"
         onClick={() => setOpen(true)}
         aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
-        className="mb-3 flex cursor-pointer items-center gap-2 rounded-md border border-input bg-surface px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted"
+        className="flex cursor-pointer md:mb-3 items-center gap-2 rounded-md border border-input bg-surface px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted"
       >
         <Search aria-hidden className="size-4" />
         Search
-        <kbd aria-hidden className="ml-auto font-sans text-xs">
+        <kbd aria-hidden className="ml-auto hidden font-sans text-xs md:inline">
           {isMac ? '⌘K' : 'Ctrl K'}
         </kbd>
       </button>

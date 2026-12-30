@@ -43,6 +43,8 @@
 body {
   font-family: var(--font-sans);
   font-size: 0.875rem;
+  /* A long word or address breaks instead of running out of its box. */
+  overflow-wrap: break-word;
 }
 
 @layer base {
